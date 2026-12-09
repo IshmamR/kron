@@ -1440,12 +1440,10 @@ mod tests {
             let reading = crate::import::read(crate::import::Format::Pdf, pdf.to_vec())
                 .map_err(|error| format!("{error:?}"))?;
             let guessed = crate::import::name::guess(&reading);
+            // As the app saves it.
+            let text = crate::import::rejoin(&reading);
             let names: Vec<&str> = guessed.as_deref().into_iter().collect();
-            let redaction = Redaction::new(
-                &reading.text,
-                &redaction::find(&reading.text, &names, &[]),
-                &stand_in,
-            );
+            let redaction = Redaction::new(&text, &redaction::find(&text, &names, &[]), &stand_in);
             let started = std::time::Instant::now();
             let reply = runtime
                 .block_on(crate::llm::call(
@@ -1455,11 +1453,8 @@ mod tests {
                 ))
                 .map_err(|error| error.to_string())?;
             let elapsed = started.elapsed();
-            let extraction = Extraction::locate(
-                Answer::parse(&reply.response.text())?,
-                &reading.text,
-                &redaction,
-            );
+            let extraction =
+                Extraction::locate(Answer::parse(&reply.response.text())?, &text, &redaction);
             total_cost += reply.cost.unwrap_or(0.);
 
             let plain = |text: &str| -> String {

@@ -13,12 +13,18 @@ use std::path::Path;
 /// The font size given to lines of text that has none, in points: a
 /// browser's default of 16px (CSS's 96px to 72pt).
 const BODY_SIZE: f32 = 12.;
+/// Lines whose font sizes differ by less than this, in points, are set in
+/// the same size: a heading is bigger by more.
+const SIZE_TOLERANCE: f32 = 0.5;
+/// A line broken off where it ran out of room has at least this many words:
+/// fewer, and it ended where its writer did, as a heading or a list item.
+const FULL_LINE_WORDS: usize = 4;
 
 /// A document read into text.
 #[derive(Debug, Default)]
 pub struct Reading {
-    /// What `document_texts.text` stores; the spans below are byte offsets
-    /// into it.
+    /// As read; the spans below are byte offsets into it. `document_texts.text`
+    /// stores it as the user corrected it, a PDF's after `rejoin`.
     pub text: String,
     /// In reading order.
     pub lines: Vec<TextLine>,
@@ -140,32 +146,60 @@ pub fn read(format: Format, bytes: Vec<u8>) -> Result<Reading, Error> {
     }
 }
 
-/// `text` with a sentence a PDF's layout broke across lines put back on one:
-/// a line that doesn't end a sentence or lead into a list (`.`, `:`, `;`,
-/// `?`, `!`) is joined to the next when that starts in lowercase. An
-/// address on either side, as a contact line's email or link, stays on its
-/// own line.
-pub fn rejoin(text: &str) -> String {
+/// The reading's text with a sentence a PDF's layout broke across lines put
+/// back on one: a line that doesn't end a sentence or lead into a list (`.`,
+/// `:`, `;`, `?`, `!`) is joined to the next when that starts in lowercase.
+/// Not where the page or the font size changes, as under a heading, nor
+/// after a line too short to have run out of room ("Skills", "Tools: Git"),
+/// nor onto a name with a capital inside ("iOS", "eBay"), nor where either
+/// side has an address, as a contact line's email or link.
+pub fn rejoin(reading: &Reading) -> String {
+    let text = reading.text.as_str();
+    // Compounds are looked for in it, once for each hyphen a line ends on.
+    let lowercase = text.to_lowercase();
     let mut joined = String::with_capacity(text.len());
+    let mut start = 0;
+    let mut previous_line: Option<&TextLine> = None;
     for (index, line) in text.split('\n').enumerate() {
+        let this_line = reading
+            .lines
+            .binary_search_by_key(&start, |line| line.span.start)
+            .ok()
+            .and_then(|found| reading.lines.get(found));
+        start += line.len() + 1;
         if index > 0 {
             let previous = joined.rsplit('\n').next().unwrap_or_default();
-            if continues(previous, line) {
+            let same_style = match (previous_line, this_line) {
+                (Some(above), Some(below)) => {
+                    above.page == below.page && (above.size - below.size).abs() < SIZE_TOLERANCE
+                }
+                _ => true,
+            };
+            if same_style && continues(previous, line) {
                 let next = line.trim_start();
-                let hyphenated = previous.trim_end().ends_with('-')
-                    && !is_compound(text, previous.trim_end(), next);
+                let end = previous.trim_end();
+                // A dash on its own ("2020 -") isn't a word broken in two.
+                let split_word = end
+                    .strip_suffix('-')
+                    .and_then(|before| before.chars().next_back())
+                    .is_some_and(char::is_alphanumeric);
+                let hyphenated = split_word && !is_compound(&lowercase, end, next);
                 joined.truncate(joined.trim_end().len());
                 if hyphenated {
                     joined.pop();
-                } else if !joined.ends_with('-') {
+                } else if !split_word {
                     joined.push(' ');
                 }
                 joined.push_str(next);
+                previous_line = this_line.or(previous_line);
                 continue;
             }
             joined.push('\n');
         }
         joined.push_str(line);
+        if this_line.is_some() {
+            previous_line = this_line;
+        }
     }
     joined
 }
@@ -173,18 +207,15 @@ pub fn rejoin(text: &str) -> String {
 /// Whether the word `line` ends on a hyphen and `next` finishes is a
 /// compound, as "real-time", and not one a layout hyphenated, as
 /// "administra-tion": it goes on with another hyphen ("easy-to-read"), or
-/// the text has it whole, hyphen and all, elsewhere.
-fn is_compound(text: &str, line: &str, next: &str) -> bool {
+/// the text, given in lowercase, has it whole, hyphen and all, elsewhere.
+fn is_compound(lowercase: &str, line: &str, next: &str) -> bool {
     let start = line.split_whitespace().next_back().unwrap_or_default();
     let end = next
         .split_whitespace()
         .next()
         .unwrap_or_default()
         .trim_end_matches(|character: char| !character.is_alphanumeric());
-    end.contains('-')
-        || text
-            .to_lowercase()
-            .contains(&format!("{start}{end}").to_lowercase())
+    end.contains('-') || lowercase.contains(&format!("{start}{end}").to_lowercase())
 }
 
 /// Whether `next` carries on the sentence `line` broke off.
@@ -192,11 +223,13 @@ fn continues(line: &str, next: &str) -> bool {
     let is_address = |word: &str| word.contains(['@', '/']) || word.starts_with("www.");
     let end = line.trim_end();
     let start = next.trim_start();
-    !end.is_empty()
+    let first = start.split_whitespace().next().unwrap_or_default();
+    end.split_whitespace().count() >= FULL_LINE_WORDS
         && !end.ends_with(['.', ':', ';', '?', '!'])
         && start.chars().next().is_some_and(char::is_lowercase)
+        && !first.chars().any(char::is_uppercase)
         && !end.split_whitespace().next_back().is_some_and(is_address)
-        && !start.split_whitespace().next().is_some_and(is_address)
+        && !start.split_whitespace().any(is_address)
 }
 
 /// Text in UTF-8, or in UTF-16 with a byte order mark, as Windows' Notepad
@@ -244,41 +277,74 @@ mod tests {
         );
     }
 
+    /// `text` read as a text file is: every line one size, on one page.
+    fn rejoined(text: &str) -> String {
+        match read(Format::Text, text.as_bytes().to_vec()) {
+            Ok(reading) => rejoin(&reading),
+            Err(error) => panic!("{text:?} doesn't read: {error:?}"),
+        }
+    }
+
     #[test]
     fn a_sentence_broken_across_lines_is_put_back_on_one() {
         assert_eq!(
-            rejoin(
+            rejoined(
                 "Led the migration of 12 services\nfrom Python to Rust, cutting\n  latency by 40%.\nMentored four engineers."
             ),
             "Led the migration of 12 services from Python to Rust, cutting latency by 40%.\n\
              Mentored four engineers."
         );
         assert_eq!(
-            rejoin("Answers questions in English and Bengali by retrieval and gener-\nation."),
+            rejoined("Answers questions in English and Bengali by retrieval and gener-\nation."),
             "Answers questions in English and Bengali by retrieval and generation.",
             "a word the layout hyphenated is whole again"
         );
         assert_eq!(
-            rejoin("Built a real-time chat.\nBuilt the real-\ntime dashboards."),
-            "Built a real-time chat.\nBuilt the real-time dashboards.",
+            rejoined("Built a real-time chat.\nBuilt the dashboards in real-\ntime with them."),
+            "Built a real-time chat.\nBuilt the dashboards in real-time with them.",
             "a compound the text has elsewhere keeps its hyphen"
+        );
+        assert_eq!(
+            rejoined("Worked on site in Dhaka from Jan 2020 -\npresent day with the team."),
+            "Worked on site in Dhaka from Jan 2020 - present day with the team.",
+            "a dash on its own is kept, apart"
         );
     }
 
     #[test]
     fn a_line_that_ends_or_starts_something_stays_its_own() {
         for text in [
-            "Skills:\nrust, go",
-            "Shipped it.\nthen moved on",
+            "Skills used on the job:\nrust, go",
+            "Shipped it to production.\nthen moved on",
             "Experience\n\nled the team",
             "Experience\nSenior Engineer",
-            "Built the API\n• cut latency",
+            "Built the API for the team\n• cut latency",
             "Alex Rahman\nalex@example.com",
             "alex@example.com\ngithub.com/alex",
             "Portfolio: alexr.dev/work\nwww.alexr.dev",
+            "Skills\niOS, Swift",
+            "Tools: Git\nnpm, yarn",
+            "Built a marketplace for second hand books\neBay clone in React",
+            "Trained a model for legal question answering\nkaggle link : https://kaggle.com/code/x",
         ] {
-            assert_eq!(rejoin(text), text);
+            assert_eq!(rejoined(text), text);
         }
+    }
+
+    #[test]
+    fn a_heading_set_bigger_or_a_new_page_stays_apart() {
+        let text = "Built the ingest pipeline for the routing team\nprojects and talks given abroad\nmore of it";
+        let line = |span: Range<usize>, page: usize, size: f32| TextLine { span, page, size };
+        let reading = Reading {
+            text: text.to_owned(),
+            lines: vec![
+                line(0..46, 0, 11.),
+                line(47..78, 0, 16.),
+                line(79..89, 1, 16.),
+            ],
+            ..Reading::default()
+        };
+        assert_eq!(rejoin(&reading), text);
     }
 
     #[test]

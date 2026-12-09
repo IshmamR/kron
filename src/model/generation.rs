@@ -2228,23 +2228,21 @@ mod tests {
         let reading = crate::import::read(crate::import::Format::Pdf, pdf.to_vec())
             .map_err(|error| format!("{error:?}"))?;
         let guessed = crate::import::name::guess(&reading);
+        // As the app saves it.
+        let text = crate::import::rejoin(&reading);
         let names: Vec<&str> = guessed.as_deref().into_iter().collect();
-        let redaction = Redaction::new(
-            &reading.text,
-            &redaction::find(&reading.text, &names, &[]),
-            STAND_IN,
-        );
+        let redaction = Redaction::new(&text, &redaction::find(&text, &names, &[]), STAND_IN);
         let reply = call(extraction::request(&redaction.text))?;
         let found = extraction::Extraction::locate(
             extraction::Answer::parse(&reply.response.text())?,
-            &reading.text,
+            &text,
             &redaction,
         );
         let mut writer =
             crate::database::Writer::open_in_memory().map_err(|error| error.to_string())?;
         writer
             .execute(|write| {
-                let document = crate::model::commands::import_document(write, None, &reading.text)?;
+                let document = crate::model::commands::import_document(write, None, &text)?;
                 extraction::save(write, document, &found)
             })
             .map_err(|error| error.to_string())?;

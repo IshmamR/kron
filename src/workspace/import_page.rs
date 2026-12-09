@@ -337,7 +337,7 @@ impl ImportPage {
                     // A PDF's lines end where its layout ran out of room,
                     // not where its sentences do.
                     let shown = match file.format {
-                        Format::Pdf => import::rejoin(&reading.text),
+                        Format::Pdf => import::rejoin(&reading),
                         Format::Markdown | Format::Text => reading.text,
                     };
                     // In the text, its keys work: Ctrl+Enter, Esc.
@@ -699,8 +699,8 @@ impl ImportPage {
                     }
                     match saved.to_review {
                         0 => {}
-                        1 => message.push_str(" 1 needs a look."),
-                        count => message.push_str(&format!(" {count} need a look.")),
+                        1 => message.push_str(" Check 1 of them."),
+                        count => message.push_str(&format!(" Check {count} of them.")),
                     }
                     if let Some(cost) = cost {
                         message.push_str(&format!(" It cost {}.", llm::cost_label(cost)));
