@@ -9,6 +9,7 @@ mod llm;
 #[allow(dead_code)] // Parts of it aren't used by the UI yet.
 mod model;
 mod typeset;
+mod update;
 mod window;
 mod workspace;
 
@@ -29,6 +30,9 @@ const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1440.), px(900.));
 const MIN_WINDOW_SIZE: Size<Pixels> = size(px(360.), px(240.));
 
 const TITLE: &str = "Kron";
+/// Names the window to the desktop, which finds its launcher and icon by it:
+/// `packaging/linux/io.github.ishmamr.Kron.desktop`.
+const APP_ID: &str = "io.github.ishmamr.Kron";
 
 /// The window's content. gpui-component's `Root` wraps it and draws the window
 /// border and shadow.
@@ -158,6 +162,7 @@ fn main() {
                         ..TitleBar::title_bar_options()
                     }),
                     window_min_size: Some(MIN_WINDOW_SIZE),
+                    app_id: Some(APP_ID.into()),
                     window_decorations: Some(WindowDecorations::Client),
                     // Lets the shadow area around the window show what's behind it.
                     window_background: WindowBackgroundAppearance::Transparent,

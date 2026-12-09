@@ -48,7 +48,7 @@ use crate::llm::{self, Purpose};
 use crate::model::extraction;
 use crate::model::settings::{self, DeviceSettings, LastPage};
 use crate::model::{Application, DocumentId, FactId, JobId, LineId};
-use crate::window;
+use crate::{update, window};
 use facts_page::FactsPage;
 use import_page::{FactsFound, ImportPage};
 use job_form::{JobForm, JobFormEvent};
@@ -133,6 +133,8 @@ pub struct Workspace {
     saved_page: LastPage,
     /// Waits out `WINDOW_SAVE_DELAY`, then saves the window's bounds.
     saving_window: Task<()>,
+    /// Asks whether a newer release is out, once on start.
+    _update_check: Task<()>,
     /// The window's bounds when it was last neither maximized nor full
     /// screen: what it restores to.
     windowed_bounds: Bounds<Pixels>,
@@ -356,6 +358,7 @@ impl Workspace {
             sidebar_collapsed: device.sidebar_collapsed,
             saved_page: device.last_page,
             saving_window: Task::ready(()),
+            _update_check: Task::ready(()),
             // Always opened windowed, then maximized once mapped.
             windowed_bounds: window.bounds(),
             resume_grid,
@@ -370,10 +373,52 @@ impl Workspace {
         workspace.count_needs_review(cx);
         workspace.read_unread(cx);
         workspace.restore_page(device.last_page, window, cx);
+        if device.check_for_updates {
+            workspace._update_check = workspace.check_for_updates(window, cx);
+        }
         if workspace.onboarding.is_some() {
             workspace.import_page.focus_handle(cx).focus(window, cx);
         }
         workspace
+    }
+
+    fn check_for_updates(&self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        let newer = update::newer_release(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(release) = newer.await else {
+                return;
+            };
+            if let Err(error) = this.update_in(cx, |this, window, cx| {
+                this.offer_update(release, window, cx)
+            }) {
+                eprintln!("workspace: couldn't offer the update: {error}");
+            }
+        })
+    }
+
+    /// Says a newer release is out, with a link to download it.
+    fn offer_update(&self, release: update::Release, window: &mut Window, cx: &mut Context<Self>) {
+        // The kit's notifications live in its Root, which a test's window
+        // may not have.
+        if window.root::<Root>().flatten().is_none() {
+            return;
+        }
+        let page = SharedString::from(release.page);
+        window.push_notification(
+            Notification::new()
+                .message(format!("Kron {} is out.", release.version))
+                .action(move |_, _, cx| {
+                    let page = page.clone();
+                    Button::new("download-update")
+                        .label("Download")
+                        .with_size(CONTROL)
+                        .on_click(cx.listener(move |notification, _, window, cx| {
+                            notification.dismiss(window, cx);
+                            cx.open_url(&page);
+                        }))
+                }),
+            cx,
+        );
     }
 
     /// Opens the page that was open when the app last closed, or the grid if
@@ -1196,6 +1241,23 @@ mod tests {
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update(|window, cx| window.notifications(cx).len())
+    }
+
+    #[test]
+    fn a_newer_release_is_offered() {
+        let mut app = TestAppContext::single();
+        let (workspace, _database, cx, _directory) = open_rooted(&mut app);
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.offer_update(
+                update::Release {
+                    version: "0.2.0".into(),
+                    page: "https://github.com/IshmamR/kron/releases/tag/v0.2.0".into(),
+                },
+                window,
+                cx,
+            )
+        });
+        assert_eq!(notification_count(cx), 1);
     }
 
     #[test]

@@ -222,9 +222,22 @@ GPUI through gpui-kit (gpui-component), light and dark themes.
   check the text, hide details, then find facts.
 - **Settings**: appearance; AI, the services set up (called providers in
   the code) and the model each task runs on (`workspace/ai_settings.rs`);
-  and Privacy, the stand-in name.
+  and Privacy, the stand-in name and the update check.
 - **Onboarding** (`workspace/onboarding.rs`) takes the place of the app until
   there's a document, a job or a name.
+
+## Releases
+
+A version tag (`v0.2.0`, matching `Cargo.toml`) runs
+`.github/workflows/release.yml`: the tests, then
+`packaging/linux/appimage.sh`, which builds the Linux AppImage with the
+licences (`LICENSE`, `THIRD-PARTY-LICENSES.html` from `cargo about`, the
+fonts' and icons' notices) and puts it on a draft release to publish by hand.
+macOS and Windows builds wait for signing. `update.rs` asks GitHub for the
+latest published release on start, unless Settings → Privacy turns it off,
+and offers a newer one as a notification linking to its page: Kron doesn't
+install updates itself. `PRIVACY.md` lists what Kron keeps and sends, and
+must change with any new request Kron makes.
 
 ## Code conventions
 

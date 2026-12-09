@@ -34,13 +34,27 @@ impl Settings {
 }
 
 /// This device's own, from `device_settings` in device.sqlite: never synced.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceSettings {
     /// As the window was last left; `None`: never, so it opens at the default.
     pub window: Option<SavedWindow>,
     pub sidebar_collapsed: bool,
     pub last_page: LastPage,
     pub text_size: TextSize,
+    /// Whether to ask, on start, if there's a newer release.
+    pub check_for_updates: bool,
+}
+
+impl Default for DeviceSettings {
+    fn default() -> Self {
+        Self {
+            window: None,
+            sidebar_collapsed: false,
+            last_page: LastPage::default(),
+            text_size: TextSize::default(),
+            check_for_updates: true,
+        }
+    }
 }
 
 impl DeviceSettings {
@@ -55,27 +69,39 @@ impl DeviceSettings {
             String,
             Option<Uuid>,
             u32,
+            bool,
         );
-        let (state, x, y, width, height, sidebar_collapsed, last_page, last_job, text_size): Row =
-            device.query_row(
-                "SELECT window_state, window_x, window_y, window_width, window_height,
-                        sidebar_collapsed, last_page, last_job, text_scale
+        let (
+            state,
+            x,
+            y,
+            width,
+            height,
+            sidebar_collapsed,
+            last_page,
+            last_job,
+            text_size,
+            check_for_updates,
+        ): Row = device.query_row(
+            "SELECT window_state, window_x, window_y, window_width, window_height,
+                        sidebar_collapsed, last_page, last_job, text_scale, check_for_updates
                  FROM device_settings",
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                    ))
-                },
-            )?;
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                ))
+            },
+        )?;
         let window = match (state, x, y, width, height) {
             (Some(state), Some(x), Some(y), Some(width), Some(height)) => Some(SavedWindow {
                 state,
@@ -96,6 +122,7 @@ impl DeviceSettings {
             sidebar_collapsed,
             last_page,
             text_size: TextSize::new(text_size as f32),
+            check_for_updates,
         })
     }
 }
@@ -212,6 +239,10 @@ pub fn set_sidebar_collapsed(write: &mut Write, collapsed: bool) -> Result<(), E
     write.set(device_settings::SIDEBAR_COLLAPSED, 1, &collapsed)
 }
 
+pub fn set_check_for_updates(write: &mut Write, check: bool) -> Result<(), Error> {
+    write.set(device_settings::CHECK_FOR_UPDATES, 1, &check)
+}
+
 pub fn set_text_size(write: &mut Write, size: TextSize) -> Result<(), Error> {
     write.set(device_settings::TEXT_SCALE, 1, &size.percent())
 }
@@ -280,6 +311,7 @@ mod tests {
             set_sidebar_collapsed(write, true)?;
             set_last_page(write, LastPage::Job(job))?;
             set_text_size(write, TextSize::new(125.))?;
+            set_check_for_updates(write, false)?;
             save_window(write, window)
         })?;
         assert_eq!(
@@ -297,6 +329,7 @@ mod tests {
                 sidebar_collapsed: true,
                 last_page: LastPage::Job(job),
                 text_size: TextSize::new(125.),
+                check_for_updates: false,
             }
         );
 

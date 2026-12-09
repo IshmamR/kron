@@ -117,6 +117,16 @@ struct Runtime(tokio::runtime::Runtime);
 
 impl Global for Runtime {}
 
+/// Runs `future` on the runtime calls run on, for another HTTP request
+/// through reqwest, which needs one. `None`: the runtime didn't start.
+pub fn on_runtime<T: Send + 'static>(
+    future: impl Future<Output = T> + Send + 'static,
+    cx: &App,
+) -> Option<Task<Result<T, tokio::task::JoinError>>> {
+    let handle = cx.try_global::<Runtime>()?.0.handle().clone();
+    Some(cx.background_spawn(async move { handle.spawn(future).await }))
+}
+
 /// What a model is asked to do, as `llm_assignments` and `llm_runs` name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {

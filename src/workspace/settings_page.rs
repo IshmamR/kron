@@ -18,9 +18,9 @@ use super::ai_settings::AiSettings;
 use super::palette_picker::palette_picker;
 use super::stand_in_name::StandInName;
 use crate::appearance::{Appearance, Motion, Palette, TextSize};
-use crate::database::schema::Settings as SettingsTable;
+use crate::database::schema::{DeviceSettings as DeviceSettingsTable, Settings as SettingsTable};
 use crate::database::{Changed, Database};
-use crate::model::settings;
+use crate::model::settings::{self, DeviceSettings};
 
 const KEY_CONTEXT: &str = "SettingsPage";
 /// The back button's width and a gap, in rems as the button grows with the
@@ -106,7 +106,7 @@ impl SettingsPage {
         });
         let subscriptions = vec![
             cx.subscribe(&database, |_, _, changed: &Changed, cx| {
-                if changed.touches(SettingsTable) {
+                if changed.touches(SettingsTable) || changed.touches(DeviceSettingsTable) {
                     cx.notify();
                 }
             }),
@@ -335,6 +335,8 @@ impl SettingsPage {
     /// What's hidden from the AI, and what's sent in its place.
     fn privacy_page(&self) -> SettingPage {
         let stand_in_name = self.stand_in_name.clone();
+        let reading = self.database.clone();
+        let writing = self.database.clone();
         SettingPage::new("Privacy")
             .icon(gpui_kit::assets::IconName::Shield)
             .resettable(false)
@@ -349,6 +351,35 @@ impl SettingsPage {
                          documents as written. Yours is put back in what comes back.",
                     )
                     .keywords(["stand-in", "redaction", "personal"]),
+                ),
+            )
+            .group(
+                SettingGroup::new().item(
+                    SettingItem::new(
+                        "Check for updates",
+                        SettingField::switch(
+                            move |cx| {
+                                DeviceSettings::read(reading.read(cx).device_connection())
+                                    .map(|device| device.check_for_updates)
+                                    .unwrap_or_else(|error| {
+                                        eprintln!(
+                                            "settings: couldn't read the update setting: {error}"
+                                        );
+                                        true
+                                    })
+                            },
+                            move |check, cx| {
+                                writing.read(cx).queue(move |write| {
+                                    settings::set_check_for_updates(write, check)
+                                });
+                            },
+                        ),
+                    )
+                    .description(
+                        "On start, Kron asks GitHub whether a newer version is out. Nothing \
+                         else is sent.",
+                    )
+                    .keywords(["update", "version", "github"]),
                 ),
             )
     }

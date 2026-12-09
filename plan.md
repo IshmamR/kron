@@ -49,7 +49,7 @@ Every fix gets a regression test.
 - [x] **Confirm Sign in with ChatGPT access** in OpenAI's developer docs
   (checked 2026-11-21). There's a self-serve route for "open-source projects,
   personal projects that run locally": see phase 1's ChatGPT section.
-- [ ] **Decide the licence.**
+- [x] **Decide the licence:** GPL-3.0-or-later (2026-12-10).
 
 ## Phase 1: The first two minutes (Track A)
 
@@ -368,11 +368,29 @@ Test set first. Each rule only adds rejections, and each is measured on
 
 ## Phase 5: Release readiness
 
-- [ ] macOS Developer ID signing and notarization, Windows code signing, and
-  Flatpak or AppImage on Linux.
-- [ ] Signed automatic updates.
-- [ ] A LICENSE file at the root.
-- [ ] A short privacy statement covering local data, redaction, and the relay.
+Decided 2026-12-10: GPL-3.0-or-later; Linux first; updates are checked
+and offered, not installed.
+
+- [x] **Linux AppImage** (`packaging/linux/appimage.sh`), built and put on a
+  draft release by `.github/workflows/release.yml` on a version tag. Built
+  on Ubuntu 22.04 for its older glibc; bundles the X11 keyboard libraries,
+  takes the rest from the system. App ID `io.github.ishmamr.Kron`, with a
+  launcher and a placeholder icon.
+- [ ] **Try the first release:** push a tag, check the workflow, run the
+  AppImage on another distribution, then publish.
+- [ ] **macOS Developer ID signing and notarization** (needs an Apple
+  Developer account) and **Windows code signing** (Azure Trusted Signing),
+  added to the release workflow once the accounts exist.
+- [ ] Flatpak on Flathub, after the AppImage.
+- [x] **Update check:** on start, Kron asks GitHub for the latest release and
+  offers a newer one with a Download link. Settings → Privacy turns it off.
+  No install step and so no update-signing key: the AppImage is replaced by
+  hand.
+- [x] **LICENSE** (GPL-3.0-or-later). The dependencies' licences go with
+  each release as `THIRD-PARTY-LICENSES.html` (`cargo about`, `about.toml`),
+  with the notices for Typst's fonts and the Lucide icons.
+- [x] **PRIVACY.md:** local data, keys, redaction, the AI service, ChatGPT
+  sign-in and the update check. The relay gets its section before it ships.
 
 ## Phase 6: What chat apps can't copy
 
