@@ -872,8 +872,8 @@ fn job_card_id(job: JobId) -> ElementId {
 
 fn left_out_label(count: usize) -> String {
     match count {
-        1 => "1 claim left out".into(),
-        count => format!("{count} claims left out"),
+        1 => "1 claim kept off".into(),
+        count => format!("{count} claims kept off"),
     }
 }
 

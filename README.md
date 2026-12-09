@@ -39,7 +39,7 @@ Written in Rust with [GPUI](https://www.gpui.rs/) and laid out with
 ## Privacy
 
 - Your data stays in SQLite on your device.
-- Only what a task needs is sent to the AI provider you set up, with your
+- Only what a task needs is sent to the AI service you set up, with your
   name, email, phone and links hidden. Company names and the job description
   are sent as written.
 - Your API key is kept in the OS keyring, never in the database.
@@ -62,8 +62,8 @@ dependencies (X11 or Wayland, Vulkan).
 cargo run --release
 ```
 
-To find facts and generate résumés, open **Settings → AI**, add a provider
-and paste its API key.
+To find facts and write résumés, open **Settings → AI**, add a service and
+paste its API key, or continue with ChatGPT.
 
 Data lives in the platform's data directory: `~/.local/share/kron` on Linux,
 `~/Library/Application Support/kron` on macOS, `%APPDATA%\kron` on Windows.

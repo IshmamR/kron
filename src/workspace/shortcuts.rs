@@ -192,7 +192,7 @@ fn groups() -> Vec<Group> {
                     ],
                 ),
                 shortcut(
-                    "Confirm, and go to the next fact to review",
+                    "Confirm, and go to the next fact to check",
                     vec![Action(Box::new(ConfirmFact))],
                 ),
                 shortcut(

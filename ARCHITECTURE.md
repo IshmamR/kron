@@ -210,7 +210,7 @@ GPUI through gpui-kit (gpui-component), light and dark themes.
   résumé's thumbnail and what needs attention (unsupported claims, changed
   facts, interviews, follow-ups).
 - **A job** (`workspace/job_view.rs`): the résumé's pages, with template and
-  paper menus, Regenerate (with optional instructions) and Export PDF; the
+  paper menus, Write again (with optional instructions) and Export PDF; the
   **inspector** (`workspace/inspector.rs`) shows the selected line in an
   editor, the facts it cites with their sources, and the unsupported claims.
   The Application tab (`workspace/application_view.rs`) logs events
@@ -220,8 +220,9 @@ GPUI through gpui-kit (gpui-component), light and dark themes.
   edit, hide and merge facts, add notes.
 - **Import** (`workspace/import_page.rs`): drop, choose or paste documents,
   check the text, hide details, then find facts.
-- **Settings**: appearance, the stand-in name, AI providers and the model
-  each task runs on (`workspace/ai_settings.rs`).
+- **Settings**: appearance; AI, the services set up (called providers in
+  the code) and the model each task runs on (`workspace/ai_settings.rs`);
+  and Privacy, the stand-in name.
 - **Onboarding** (`workspace/onboarding.rs`) takes the place of the app until
   there's a document, a job or a name.
 

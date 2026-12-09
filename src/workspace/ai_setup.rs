@@ -88,7 +88,7 @@ impl Render for AiSetup {
                     .gap_2()
                     .child(
                         Button::new("other-provider")
-                            .label("Use another provider")
+                            .label("Use another service")
                             .ghost()
                             .with_size(CONTROL)
                             .on_click(|_, window, cx| {
@@ -166,7 +166,7 @@ impl AiSetup {
             let saved = async {
                 let provider = added
                     .await
-                    .map_err(|error| format!("Couldn't save the provider: {error}."))?;
+                    .map_err(|error| format!("Couldn't save the service: {error}."))?;
                 save_key(provider, key, true, &database, cx).await
             }
             .await;

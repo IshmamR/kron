@@ -158,6 +158,16 @@ pub fn set_resume_lines_explained(write: &mut Write) -> Result<(), Error> {
     write.set(settings::RESUME_LINES_EXPLAINED, 1, &true)
 }
 
+/// Whether the user has been told what career facts are.
+pub fn facts_explained(connection: &Connection) -> Result<bool, Error> {
+    Ok(connection.query_row("SELECT facts_explained FROM settings", [], |row| row.get(0))?)
+}
+
+/// Records that the user has been told.
+pub fn set_facts_explained(write: &mut Write) -> Result<(), Error> {
+    write.set(settings::FACTS_EXPLAINED, 1, &true)
+}
+
 /// The made-up name sent to models in place of the user's.
 pub fn stand_in_name(connection: &Connection) -> Result<String, Error> {
     Ok(connection.query_row("SELECT stand_in_name FROM settings", [], |row| row.get(0))?)

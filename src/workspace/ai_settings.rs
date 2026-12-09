@@ -228,11 +228,11 @@ impl AiSettings {
             .child(
                 Button::new("add-provider")
                     .icon(IconName::Plus)
-                    .label("Add provider")
+                    .label("Add service")
                     .outline()
                     .with_size(CONTROL)
                     .disabled(all_added)
-                    .when(all_added, |this| this.tooltip("Every provider is added."))
+                    .when(all_added, |this| this.tooltip("Every service is added."))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_editor(Editor::NewProvider, window, cx)
                     })),
@@ -240,7 +240,7 @@ impl AiSettings {
             .child(
                 Button::new("add-server")
                     .icon(IconName::Plus)
-                    .label("Add server")
+                    .label("AI on this computer")
                     .outline()
                     .with_size(CONTROL)
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -461,7 +461,7 @@ impl AiSettings {
         let task = TASKS.get(index).copied().flatten();
         let placeholder = match (task, self.providers.is_empty()) {
             (Some(_), _) => "Same as the default",
-            (None, true) => "Add a provider first",
+            (None, true) => "Add a service first",
             (None, false) => "Pick a model",
         };
         let picker = &self.pickers[index.min(self.pickers.len() - 1)];
@@ -630,9 +630,9 @@ impl AiSettings {
 
     fn open_editor(&mut self, editor: Editor, window: &mut Window, cx: &mut Context<Self>) {
         let title: SharedString = match &editor {
-            Editor::NewProvider => "Add a provider".into(),
+            Editor::NewProvider => "Add an AI service".into(),
             Editor::Key(provider) => format!("{} API key", provider.name).into(),
-            Editor::Server(None) => "OpenAI-compatible server".into(),
+            Editor::Server(None) => "AI on this computer".into(),
             Editor::Server(Some(server)) => format!("Edit {}", server.name).into(),
         };
         let placeholder = match &editor {
@@ -795,7 +795,7 @@ impl AiSettings {
                 cx.spawn(async move |_, cx| {
                     let provider = added
                         .await
-                        .map_err(|error| format!("Couldn't save the provider: {error}."))?;
+                        .map_err(|error| format!("Couldn't save the service: {error}."))?;
                     save_key(provider, key, true, &database, cx).await?;
                     Ok((provider, false))
                 })
@@ -1228,7 +1228,7 @@ pub(super) async fn sign_in_with_chatgpt(
     let provider = added
         .map_err(|error| error.to_string())?
         .await
-        .map_err(|error| format!("Couldn't save the provider: {error}."))?;
+        .map_err(|error| format!("Couldn't save the service: {error}."))?;
     let stored = signed_in.credentials.stored();
     save_key(provider, stored, true, database, cx).await?;
     let remembered = cx.update(|_, cx| llm::remember_chatgpt(provider, signed_in, cx));

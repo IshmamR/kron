@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::application_view::{self, ApplicationView, ApplicationViewEvent};
 use super::inspector::{Inspection, Inspector, LINE_EDITOR_CONTEXT};
 use super::instructions_form::{InstructionsForm, InstructionsFormEvent};
-use super::parts::{COMPACT, CONTROL, call_failed, notify, set_up_ai_notice};
+use super::parts::{CONTROL, call_failed, explainer, notify, set_up_ai_notice};
 use super::previews::{self, Previews, Render as PageRender, RenderedPages};
 use crate::database::schema::{
     Blocks, DocumentTexts, Documents, Entries, Events, FactSources, FactVersions, Facts,
@@ -958,12 +958,12 @@ impl JobView {
         });
     }
 
-    /// "Generate", or "Regenerate" over a résumé there already.
+    /// "Write a résumé", or "Write again" over a résumé there already.
     fn generate_button(&self, cx: &Context<Self>) -> impl IntoElement {
         let label = match (self.generating, self.shown_id().is_some()) {
             (true, _) => "Writing…",
-            (false, true) => "Regenerate",
-            (false, false) => "Generate a résumé",
+            (false, true) => "Write again",
+            (false, false) => "Write a résumé",
         };
         Button::new("generate")
             .label(label)
@@ -985,9 +985,9 @@ impl JobView {
             return None;
         }
         let mut text = if changed == 1 {
-            "A fact this résumé used has changed.".to_string()
+            "Your facts changed since this was written: 1 it used.".to_string()
         } else {
-            format!("{changed} facts this résumé used have changed.")
+            format!("Your facts changed since this was written: {changed} it used.")
         };
         // A fact it left out, like a hidden one shown again, is on no line.
         if resume.lines.iter().any(|line| resume.is_outdated(line)) {
@@ -1022,7 +1022,7 @@ impl JobView {
                 )
                 .child(
                     Button::new("regenerate-outdated")
-                        .label("Regenerate")
+                        .label("Write again")
                         .outline()
                         .with_size(CONTROL)
                         .disabled(self.generating)
@@ -1046,35 +1046,15 @@ impl JobView {
     /// How to read a résumé: where its lines come from, and why some were
     /// left out.
     fn lines_notice(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        h_flex()
-            .flex_none()
-            .gap_3()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.primary.opacity(0.06))
-            .text_sm()
-            .child(
-                Icon::new(IconName::Info)
-                    .small()
-                    .text_color(theme.muted_foreground),
-            )
-            .child(div().flex_1().min_w_0().child(
-                "Click any line to see the facts it came from. Left out lists what your \
-                 facts don't back, so it isn't on the page.",
-            ))
-            .child(
-                Button::new("close-lines-notice")
-                    .icon(IconName::Close)
-                    .ghost()
-                    .with_size(COMPACT)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.lines_now_explained(cx);
-                        cx.notify();
-                    })),
-            )
+        explainer(
+            "Click any line to see the facts it came from. Kept off your résumé lists what \
+             your facts don't back.",
+            Button::new("close-lines-notice").on_click(cx.listener(|this, _, _, cx| {
+                this.lines_now_explained(cx);
+                cx.notify();
+            })),
+            cx,
+        )
     }
 
     /// Asks for anything to steer the résumé, starting from what the last was
@@ -1100,8 +1080,8 @@ impl JobView {
                 }),
             );
         let title = match self.shown_id() {
-            Some(_) => "Regenerate the résumé",
-            None => "Generate a résumé",
+            Some(_) => "Write the résumé again",
+            None => "Write a résumé",
         };
         window.open_dialog(cx, {
             let form = form.clone();
@@ -1141,7 +1121,7 @@ impl JobView {
             Ok(None) => {
                 notify(
                     set_up_ai_notice(
-                        "To write a résumé, set up an AI provider.",
+                        "To write a résumé, set up an AI service.",
                         Purpose::GenerateResume,
                     ),
                     window,
@@ -1330,10 +1310,10 @@ impl JobView {
                 Ok(Ok(())) => {
                     let mut message = match claims {
                         0 => "Wrote the résumé.".to_owned(),
-                        1 => "Wrote the résumé. 1 claim your facts don't back was left out."
+                        1 => "Wrote the résumé. 1 claim your facts don't back was kept off it."
                             .to_owned(),
                         claims => format!(
-                            "Wrote the résumé. {claims} claims your facts don't back were left out."
+                            "Wrote the résumé. {claims} claims your facts don't back were kept off it."
                         ),
                     };
                     if let Some(cost) = cost {
@@ -1653,7 +1633,7 @@ impl JobView {
                 let outdated_marker = outdated.then(|| {
                     margin_marker(
                         ("outdated-marker", index * 1000 + box_index),
-                        "A fact this line uses changed after it was generated",
+                        "A fact this line uses changed after it was written",
                     )
                     .left(px(left - if edited { 34. } else { 22. }))
                     .top(px(middle - 6.))
@@ -1931,7 +1911,7 @@ fn job_header(
     let mut details = vec![application_view::status_label(job, Utc::now())];
     if let Some(version) = version {
         details.push(format!(
-            "Generated {}",
+            "Written {}",
             version
                 .generated_at
                 .with_timezone(&Local)
@@ -2111,7 +2091,7 @@ fn sent_notice(
     let (text, label) = match showing_sent {
         Some(_) => (
             format!(
-                "Showing the version you sent, generated {generated}, in the {} template. \
+                "Showing the version you sent, written {generated}, in the {} template. \
                  It's read-only.",
                 sent.template.name
             ),
@@ -2119,8 +2099,8 @@ fn sent_notice(
         ),
         None => (
             format!(
-                "You sent an older version of this résumé, generated {generated}, before \
-                 regenerating it."
+                "You sent an older version of this résumé, written {generated}, before \
+                 writing it again."
             ),
             "Show the version sent",
         ),

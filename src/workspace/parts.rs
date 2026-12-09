@@ -7,7 +7,9 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme, IconName, Root, Sizable, Size, WindowExt, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, Root, Sizable, Size, WindowExt, h_flex, v_flex,
+};
 use gpui_kit::{
     Action, AnyElement, App, Div, Entity, Focusable, FontWeight, HighlightStyle, Hsla, IntoElement,
     Keystroke, MouseButton, SharedString, StyledText, Window, div, prelude::*, px,
@@ -126,6 +128,28 @@ pub fn set_up_ai_notice(message: impl Into<SharedString>, purpose: Purpose) -> N
         })
 }
 
+/// A band across the top of a page saying how to use it, with `close`, a
+/// button with its id and click handler, drawn as the close icon.
+pub fn explainer(text: &'static str, close: Button, cx: &App) -> Div {
+    let theme = cx.theme();
+    h_flex()
+        .flex_none()
+        .gap_3()
+        .px_4()
+        .py_2()
+        .border_b_1()
+        .border_color(theme.border)
+        .bg(theme.primary.opacity(0.06))
+        .text_sm()
+        .child(
+            Icon::new(IconName::Info)
+                .small()
+                .text_color(theme.muted_foreground),
+        )
+        .child(div().flex_1().min_w_0().child(text))
+        .child(close.icon(IconName::Close).ghost().with_size(COMPACT))
+}
+
 /// A page's name at its top, the same size on every page.
 pub fn page_title(text: impl Into<SharedString>) -> Div {
     div()
@@ -209,7 +233,7 @@ pub fn fact_kind_label(kind: FactKind) -> &'static str {
 pub fn fact_status(needs_review: bool, hidden: bool, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let states = [
-        needs_review.then_some(("Needs review", theme.warning)),
+        needs_review.then_some(("Check this", theme.warning)),
         hidden.then_some(("Hidden", theme.muted_foreground)),
     ];
     h_flex()

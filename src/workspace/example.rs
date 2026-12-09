@@ -49,8 +49,8 @@ impl Render for Example {
         } else {
             (
                 "An example: a résumé Kron wrote for Alex",
-                "Click any line to see the facts it came from. Left out lists what Alex's \
-                 facts don't back, so it isn't on the page.",
+                "Click any line to see the facts it came from. Kept off your résumé lists \
+                 what Alex's facts don't back.",
             )
         };
         let page = match (&self.facts_page, self.showing_facts) {

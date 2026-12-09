@@ -70,7 +70,7 @@ impl Render for InstructionsForm {
                     )
                     .child(
                         Button::new("confirm-generate")
-                            .label("Generate")
+                            .label("Write")
                             .primary()
                             .with_size(CONTROL)
                             .on_click(cx.listener(|this, _, _, cx| this.generate(cx))),

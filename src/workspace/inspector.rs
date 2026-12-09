@@ -63,7 +63,7 @@ impl RenderOnce for Inspector {
 
         let claims = &self.inspection.claims;
         let unsupported = if claims.is_empty() {
-            caption("Nothing left out. Every line is backed by a fact.", cx).into_any_element()
+            caption("Nothing kept off. Every line is backed by a fact.", cx).into_any_element()
         } else {
             v_flex()
                 .gap_2()
@@ -72,8 +72,7 @@ impl RenderOnce for Inspector {
                         .id("left-out-reassurance")
                         .test_support()
                         .child(caption(
-                            "None of these are on the résumé: Kron keeps off what the facts \
-                             don't back.",
+                            "The facts don't back these, so Kron didn't put them on it.",
                             cx,
                         )),
                 )
@@ -113,7 +112,7 @@ impl RenderOnce for Inspector {
                     .py_4()
                     .border_t_1()
                     .border_color(theme.border)
-                    .child(heading("Left out", Some(claims.len()), cx))
+                    .child(heading("Kept off your résumé", Some(claims.len()), cx))
                     .child(unsupported),
             )
     }
@@ -147,7 +146,7 @@ impl Inspector {
                     theme.danger,
                 ),
                 None => (
-                    "You edited this line after it was generated. Check it still says only \
+                    "You edited this line after it was written. Check it still says only \
                      what its facts say."
                         .into(),
                     theme.warning,
@@ -218,7 +217,7 @@ impl Inspector {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(caption(format!("Generated as “{}”", line.generated), cx)),
+                                .child(caption(format!("Written as “{}”", line.generated), cx)),
                         )
                         .child(
                             Button::new("revert-line")
@@ -632,14 +631,14 @@ fn fact_card(
     let marked = words.map_or_else(Vec::new, |words| quoted_ranges(&fact.text, words));
     let changed = change.map(|change| match change {
         FactChange::Hidden => {
-            "You hid this fact after the résumé was generated. Regenerate to leave it out."
+            "You hid this fact after the résumé was written. Write again to leave it out."
         }
         FactChange::Shown => {
-            "You showed this fact again after the résumé was generated, which left it out. \
-             Regenerate to use it."
+            "You showed this fact again after the résumé was written, which left it out. \
+             Write again to use it."
         }
         FactChange::Reworded => {
-            "You reworded this fact after the résumé was generated. Regenerate to use the \
+            "You reworded this fact after the résumé was written. Write again to use the \
              new wording."
         }
     });
@@ -667,7 +666,7 @@ fn fact_card(
         })
         .when_some(fact.review.as_ref(), |this, review| {
             this.child(notice(
-                format!("Needs review: {}", review.description()),
+                format!("Check this: {}", review.description()),
                 theme.warning,
             ))
         })
@@ -730,15 +729,15 @@ fn show_in_facts_button(id: impl Into<ElementId>, fact: FactId) -> Button {
 /// claim on the page, a fact can.
 fn claim_reason(claim: &Claim, can_act: bool) -> SharedString {
     if claim.added_as.is_some() {
-        return "Added to your facts. Regenerate to use it.".into();
+        return "Added to your facts. Write again to use it.".into();
     }
     match claim.reason {
         UnsupportedReason::UsesHiddenFact(_) if claim.hidden_fact_shown => {
-            "You showed the fact it needs again. Regenerate to use it.".into()
+            "You showed the fact it needs again. Write again to use it.".into()
         }
         UnsupportedReason::UsesHiddenFact(_) => unsupported_reason(&claim.reason).into(),
         _ if can_act => format!(
-            "{}. If it's true, add it as a fact and regenerate.",
+            "{}. If it's true, add it as a fact and write again.",
             unsupported_reason(&claim.reason)
         )
         .into(),
@@ -783,7 +782,7 @@ mod tests {
         let unbacked = claim(UnsupportedReason::NoSupportingFact, None, false);
         assert_eq!(
             claim_reason(&unbacked, true),
-            "No fact supports this. If it's true, add it as a fact and regenerate."
+            "No fact supports this. If it's true, add it as a fact and write again."
         );
         assert_eq!(
             claim_reason(&unbacked, false),
@@ -795,7 +794,7 @@ mod tests {
                 &claim(UnsupportedReason::NoSupportingFact, Some(fact), false),
                 true
             ),
-            "Added to your facts. Regenerate to use it."
+            "Added to your facts. Write again to use it."
         );
         assert_eq!(
             claim_reason(

@@ -299,14 +299,19 @@ Test set first. Each rule only adds rejections, and each is measured on
 
 ## Phase 4: Wording and polish (any time, low risk)
 
-- [ ] **Wording:**
-  - AI service; AI on this computer.
-  - Write again.
-  - Kept off your résumé.
-  - Check these.
-  - Your facts changed since this was written.
-  - A one-line explanation of Career facts on the first visit.
-  - Move the stand-in name under Privacy.
+- [x] **Wording** (2026-12-09):
+  - AI service for provider, in what the user reads ("Add service", "AI
+    services", errors); "AI on this computer" for adding a server.
+  - Write, not generate: "Write a résumé", "Write again", "Written Dec 9",
+    "Write again to use it".
+  - Kept off your résumé, for Left out, on the grid ("3 claims kept off")
+    and in the note on how to read a résumé.
+  - Check these, for Needs review: the filter, "Check this" on a fact, "facts
+    to check" on the badge.
+  - Your facts changed since this was written, on the changed-facts notice.
+  - Career facts say what they are, until the note is closed
+    (`facts_explained`, migration `0010_kron.sql`; set in the example).
+  - The stand-in name has its own Privacy page in Settings.
 - [x] **A reassuring heading** above the left-out list (2026-12-09): "None
   of these are on the résumé: Kron keeps off what the facts don't back."
 - [x] **A left-out line says how to use it:** "If it's true, add it as a fact

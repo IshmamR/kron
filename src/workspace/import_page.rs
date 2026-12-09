@@ -608,7 +608,7 @@ impl ImportPage {
             Ok(None) => {
                 notify(
                     set_up_ai_notice(
-                        format!("To find the facts in {label}, set up an AI provider."),
+                        format!("To find the facts in {label}, set up an AI service."),
                         Purpose::ExtractFacts,
                     ),
                     window,

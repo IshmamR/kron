@@ -567,7 +567,7 @@ impl ApplicationView {
                                     let current = details.current() == Some(id);
                                     Radio::new(("sent-resume", index))
                                         .label(format!(
-                                            "Generated {}{}",
+                                            "Written {}{}",
                                             date_label(generated_at, true),
                                             if current { " (current)" } else { "" }
                                         ))
@@ -837,13 +837,13 @@ impl ApplicationView {
                             card(cx)
                                 .gap_1()
                                 .child(div().text_sm().child(format!(
-                                    "Résumé generated {}",
+                                    "Résumé written {}",
                                     date_label(generated_at, true)
                                 )))
                                 .when(older, |this| {
                                     this.child(caption(
-                                        "Older than the current version: you regenerated after \
-                                         sending it.",
+                                        "Older than the current version: you wrote it again \
+                                         after sending it.",
                                         cx,
                                     ))
                                 })
@@ -1024,10 +1024,7 @@ fn event_details(details: &JobDetails, event: &JobEvent) -> Option<String> {
         JobEventKind::Applied {
             resume: Some(resume),
         } => details.generated_at(*resume).map(|generated_at| {
-            format!(
-                "Sent the résumé generated {}",
-                date_label(generated_at, true)
-            )
+            format!("Sent the résumé written {}", date_label(generated_at, true))
         }),
         _ => None,
     }

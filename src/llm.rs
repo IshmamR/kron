@@ -374,19 +374,19 @@ impl fmt::Display for Error {
                     Some(status) if status >= 500 => {
                         write!(
                             formatter,
-                            "The provider had a problem ({status}). Try again later."
+                            "The AI service had a problem ({status}). Try again later."
                         )
                     }
                     Some(status) => {
-                        write!(formatter, "The provider refused the request ({status}).")
+                        write!(formatter, "The AI service refused the request ({status}).")
                     }
-                    None => write!(formatter, "The provider refused the request."),
+                    None => write!(formatter, "The AI service refused the request."),
                 }
             }
             Self::Provider(ProviderError::Http(_)) => {
                 write!(
                     formatter,
-                    "Couldn't reach the provider. Check your connection."
+                    "Couldn't reach the AI service. Check your connection."
                 )
             }
             Self::Provider(error) => write!(formatter, "The call failed: {:?}.", error.kind()),

@@ -710,9 +710,9 @@ impl Workspace {
         if needs_review > 0 {
             facts = facts.suffix(move |_, _| {
                 let tooltip = SharedString::from(if needs_review == 1 {
-                    "1 fact to review".to_string()
+                    "1 fact to check".to_string()
                 } else {
-                    format!("{needs_review} facts to review")
+                    format!("{needs_review} facts to check")
                 });
                 div()
                     .id("facts-to-review")

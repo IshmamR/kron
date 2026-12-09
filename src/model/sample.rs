@@ -78,6 +78,7 @@ pub fn write_example(write: &mut Write) -> Result<JobId, database::Error> {
     write.seed(EXAMPLE_AS_GENERATED)?;
     // Its own banner says how to read it.
     crate::model::settings::set_resume_lines_explained(write)?;
+    crate::model::settings::set_facts_explained(write)?;
     Ok(JobId(
         write
             .prepare("SELECT id FROM jobs WHERE company = ?1")?

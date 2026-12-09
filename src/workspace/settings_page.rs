@@ -63,7 +63,8 @@ impl Render for SettingsPage {
                         group_ix: None,
                     })
                     .page(self.appearance_page())
-                    .page(self.ai_page(cx)),
+                    .page(self.ai_page(cx))
+                    .page(self.privacy_page()),
             )
             .child(
                 // Back is where apps put it, top left: beside the sidebar's
@@ -251,7 +252,7 @@ impl SettingsPage {
         let ai_settings = self.ai_settings.clone();
         // A row like the others, with nothing on its right: the buttons to
         // add go under the list.
-        let heading = SettingItem::new("Providers", SettingField::render(|_, _, _| div()))
+        let heading = SettingItem::new("AI services", SettingField::render(|_, _, _| div()))
             .description(
                 "Keys are kept in your system keyring, never in Kron's data. Your name and \
                  contact details are hidden before anything is sent.",
@@ -287,7 +288,7 @@ impl SettingsPage {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No providers yet. Add one to find facts and write résumés.")
+                    .child("No AI services yet. Add one to find facts and write résumés.")
             })
         });
         let picker = |index: usize, title: &'static str, description: &'static str| {
@@ -299,7 +300,6 @@ impl SettingsPage {
             .description(description)
             .keywords(["model"])
         };
-        let stand_in_name = self.stand_in_name.clone();
         SettingPage::new("AI")
             .icon(gpui_kit::assets::IconName::Sparkles)
             .resettable(false)
@@ -330,6 +330,14 @@ impl SettingsPage {
                         "Picks and words the facts for a job, then checks each reworded line.",
                     )),
             )
+    }
+
+    /// What's hidden from the AI, and what's sent in its place.
+    fn privacy_page(&self) -> SettingPage {
+        let stand_in_name = self.stand_in_name.clone();
+        SettingPage::new("Privacy")
+            .icon(gpui_kit::assets::IconName::Shield)
+            .resettable(false)
             .group(
                 SettingGroup::new().item(
                     SettingItem::new(
@@ -340,7 +348,7 @@ impl SettingsPage {
                         "A made-up name the AI sees in place of yours, so it reads your \
                          documents as written. Yours is put back in what comes back.",
                     )
-                    .keywords(["stand-in", "redaction", "personal", "privacy"]),
+                    .keywords(["stand-in", "redaction", "personal"]),
                 ),
             )
     }
@@ -441,6 +449,10 @@ mod tests {
         cx.update(|window, _| {
             assert!(window.try_find("choose-dark-palette").is_none());
             assert!(window.find("add-provider").visible());
+            assert!(
+                window.try_find("save-stand-in").is_none(),
+                "the stand-in name is under Privacy"
+            );
         });
     }
 

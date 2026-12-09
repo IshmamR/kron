@@ -25,7 +25,7 @@ impl Filter {
     pub fn label(self) -> &'static str {
         match self {
             Filter::All => "All",
-            Filter::NeedsReview => "Needs review",
+            Filter::NeedsReview => "Check these",
             Filter::Hidden => "Hidden",
         }
     }
@@ -179,7 +179,7 @@ impl ListDelegate for FactList {
         } else {
             match self.filter {
                 Filter::All => "No facts yet. Add some with +.",
-                Filter::NeedsReview => "Nothing left to review.",
+                Filter::NeedsReview => "Nothing left to check.",
                 Filter::Hidden => "No hidden facts.",
             }
         };

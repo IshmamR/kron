@@ -19,16 +19,16 @@ use rusqlite::{Connection, OptionalExtension};
 use super::OpenLine;
 use super::fact_list::{FactList, Filter, ListedFact};
 use super::parts::{
-    Source, caption, card, fact_kind_label, fact_status, heading, key_hint, notice, page_title,
-    search_suffix, source_excerpt, sources, text_field,
+    Source, caption, card, explainer, fact_kind_label, fact_status, heading, key_hint, notice,
+    page_title, search_suffix, source_excerpt, sources, text_field,
 };
 use crate::database::schema::{
     Blocks, Documents, Entries, FactSources, FactVersions, Facts, Generations, Jobs, LineCitations,
-    Lines, Sections,
+    Lines, Sections, Settings as SettingsTable,
 };
 use crate::database::{Changed, Database, Error};
-use crate::model::commands;
 use crate::model::{FactId, JobId, LineId, possible_duplicate};
+use crate::model::{commands, settings};
 
 const KEY_CONTEXT: &str = "FactsPage";
 /// Keys meant for the list itself, so they don't fire while typing.
@@ -102,6 +102,8 @@ pub fn init(cx: &mut App) {
 /// and add to.
 pub struct FactsPage {
     database: Entity<Database>,
+    /// Says what career facts are, until the user closes it.
+    explain_facts: bool,
     list: Entity<ListState<FactList>>,
     search: Entity<InputState>,
     /// The list's width.
@@ -198,6 +200,18 @@ impl Render for FactsPage {
             .flex()
             .flex_col()
             .child(self.render_header(cx))
+            .when(self.explain_facts, |this| {
+                this.child(explainer(
+                    "Career facts are what you've done, each copied from your documents. \
+                     Résumés are written only from them.",
+                    Button::new("close-facts-notice").on_click(cx.listener(|this, _, _, cx| {
+                        this.explain_facts = false;
+                        this.database.read(cx).queue(settings::set_facts_explained);
+                        cx.notify();
+                    })),
+                    cx,
+                ))
+            })
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("facts-page")
@@ -253,7 +267,7 @@ impl Render for FactsPage {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(caption("Select a fact to review it.", cx))
+                                    .child(caption("Select a fact to check it.", cx))
                                     .into_any_element(),
                             }),
                         ),
@@ -292,9 +306,13 @@ impl FactsPage {
             cx.subscribe_in(
                 &database,
                 window,
-                |this, _, changed: &Changed, window, cx| {
+                |this, database, changed: &Changed, window, cx| {
                     if shows(changed) {
                         this.reload(window, cx);
+                    }
+                    if changed.touches(SettingsTable) {
+                        this.explain_facts = !facts_explained(database, cx);
+                        cx.notify();
                     }
                 },
             ),
@@ -341,6 +359,7 @@ impl FactsPage {
         ];
 
         Self {
+            explain_facts: !facts_explained(&database, cx),
             database,
             list,
             search,
@@ -780,7 +799,7 @@ impl FactsPage {
                         .label("Confirm")
                         .primary()
                         .with_size(CONTROL)
-                        .tooltip("Confirm and go to the next fact to review (↩)")
+                        .tooltip("Confirm and go to the next fact to check (↩)")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.confirm_fact(&ConfirmFact, window, cx)
                         })),
@@ -872,7 +891,7 @@ impl FactsPage {
                     .when_some(fact.review.as_ref(), |this, review| {
                         this.child(notice(
                             format!(
-                                "Needs review: {} Fix the text if it's wrong, then confirm.",
+                                "Check this: {} Fix the text if it's wrong, then confirm.",
                                 review.description()
                             ),
                             theme.warning,
@@ -880,7 +899,7 @@ impl FactsPage {
                     })
                     .when(fact.hidden, |this| {
                         this.child(notice(
-                            "Hidden. Résumés generated from now on won't use it.",
+                            "Hidden. Résumés written from now on won't use it.",
                             theme.muted_foreground,
                         ))
                     })
@@ -936,7 +955,7 @@ impl FactsPage {
                                                         .xsmall()
                                                         .text_color(theme.warning),
                                                 )
-                                                .child("Generated before this change"),
+                                                .child("Written before this change"),
                                         )
                                     })
                             })),
@@ -1087,12 +1106,12 @@ impl FactsPage {
             .child(caption(
                 match uses {
                     0 => "No résumé uses these facts.".to_string(),
-                    1 => "1 résumé line cites these. It stays as generated until you \
-                          regenerate."
+                    1 => "1 résumé line cites these. It stays as written until you write \
+                          it again."
                         .to_string(),
                     _ => format!(
-                        "{uses} résumé lines cite these. They stay as generated until you \
-                         regenerate."
+                        "{uses} résumé lines cite these. They stay as written until you \
+                         write it again."
                     ),
                 },
                 cx,
@@ -1274,6 +1293,13 @@ impl Merging {
     }
 }
 
+fn facts_explained(database: &Entity<Database>, cx: &App) -> bool {
+    settings::facts_explained(database.read(cx).connection()).unwrap_or_else(|error| {
+        eprintln!("facts page: couldn't read whether facts were explained: {error}");
+        true
+    })
+}
+
 /// Whether the change is to anything the page shows.
 fn shows(changed: &Changed) -> bool {
     changed.touches(Facts)
@@ -1377,6 +1403,26 @@ mod tests {
             .collect();
         let outdated = detail.uses.iter().filter(|used| used.outdated).count();
         Ok((entry, sources, detail.uses.len(), outdated))
+    }
+
+    #[test]
+    fn what_facts_are_is_said_until_the_note_is_closed() {
+        use gpui_kit::test::TestWindowExt;
+
+        let mut app = TestAppContext::single();
+        let mut page = open(&mut app);
+        page.cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("close-facts-notice").visible());
+            window.click("close-facts-notice", cx);
+        });
+        page.settle();
+        page.cx
+            .update(|window, _| assert!(window.try_find("close-facts-notice").is_none()));
+        let saved = page.database.read_with(page.cx, |database, _| {
+            settings::facts_explained(database.connection())
+        });
+        assert!(matches!(saved, Ok(true)), "and stays closed: {saved:?}");
     }
 
     #[test]
