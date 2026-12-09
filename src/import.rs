@@ -140,6 +140,65 @@ pub fn read(format: Format, bytes: Vec<u8>) -> Result<Reading, Error> {
     }
 }
 
+/// `text` with a sentence a PDF's layout broke across lines put back on one:
+/// a line that doesn't end a sentence or lead into a list (`.`, `:`, `;`,
+/// `?`, `!`) is joined to the next when that starts in lowercase. An
+/// address on either side, as a contact line's email or link, stays on its
+/// own line.
+pub fn rejoin(text: &str) -> String {
+    let mut joined = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            let previous = joined.rsplit('\n').next().unwrap_or_default();
+            if continues(previous, line) {
+                let next = line.trim_start();
+                let hyphenated = previous.trim_end().ends_with('-')
+                    && !is_compound(text, previous.trim_end(), next);
+                joined.truncate(joined.trim_end().len());
+                if hyphenated {
+                    joined.pop();
+                } else if !joined.ends_with('-') {
+                    joined.push(' ');
+                }
+                joined.push_str(next);
+                continue;
+            }
+            joined.push('\n');
+        }
+        joined.push_str(line);
+    }
+    joined
+}
+
+/// Whether the word `line` ends on a hyphen and `next` finishes is a
+/// compound, as "real-time", and not one a layout hyphenated, as
+/// "administra-tion": it goes on with another hyphen ("easy-to-read"), or
+/// the text has it whole, hyphen and all, elsewhere.
+fn is_compound(text: &str, line: &str, next: &str) -> bool {
+    let start = line.split_whitespace().next_back().unwrap_or_default();
+    let end = next
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(|character: char| !character.is_alphanumeric());
+    end.contains('-')
+        || text
+            .to_lowercase()
+            .contains(&format!("{start}{end}").to_lowercase())
+}
+
+/// Whether `next` carries on the sentence `line` broke off.
+fn continues(line: &str, next: &str) -> bool {
+    let is_address = |word: &str| word.contains(['@', '/']) || word.starts_with("www.");
+    let end = line.trim_end();
+    let start = next.trim_start();
+    !end.is_empty()
+        && !end.ends_with(['.', ':', ';', '?', '!'])
+        && start.chars().next().is_some_and(char::is_lowercase)
+        && !end.split_whitespace().next_back().is_some_and(is_address)
+        && !start.split_whitespace().next().is_some_and(is_address)
+}
+
 /// Text in UTF-8, or in UTF-16 with a byte order mark, as Windows' Notepad
 /// once saved it.
 fn decode(bytes: &[u8]) -> Result<String, Error> {
@@ -183,6 +242,43 @@ mod tests {
             Format::of("cv.docx", b"PK\x03\x04"),
             Err(Error::Unsupported)
         );
+    }
+
+    #[test]
+    fn a_sentence_broken_across_lines_is_put_back_on_one() {
+        assert_eq!(
+            rejoin(
+                "Led the migration of 12 services\nfrom Python to Rust, cutting\n  latency by 40%.\nMentored four engineers."
+            ),
+            "Led the migration of 12 services from Python to Rust, cutting latency by 40%.\n\
+             Mentored four engineers."
+        );
+        assert_eq!(
+            rejoin("Answers questions in English and Bengali by retrieval and gener-\nation."),
+            "Answers questions in English and Bengali by retrieval and generation.",
+            "a word the layout hyphenated is whole again"
+        );
+        assert_eq!(
+            rejoin("Built a real-time chat.\nBuilt the real-\ntime dashboards."),
+            "Built a real-time chat.\nBuilt the real-time dashboards.",
+            "a compound the text has elsewhere keeps its hyphen"
+        );
+    }
+
+    #[test]
+    fn a_line_that_ends_or_starts_something_stays_its_own() {
+        for text in [
+            "Skills:\nrust, go",
+            "Shipped it.\nthen moved on",
+            "Experience\n\nled the team",
+            "Experience\nSenior Engineer",
+            "Built the API\n• cut latency",
+            "Alex Rahman\nalex@example.com",
+            "alex@example.com\ngithub.com/alex",
+            "Portfolio: alexr.dev/work\nwww.alexr.dev",
+        ] {
+            assert_eq!(rejoin(text), text);
+        }
     }
 
     #[test]

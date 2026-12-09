@@ -334,9 +334,15 @@ impl ImportPage {
             let updated = this.update_in(cx, |this, window, cx| match reading {
                 Ok(reading) => {
                     let name = name::guess(&reading);
+                    // A PDF's lines end where its layout ran out of room,
+                    // not where its sentences do.
+                    let shown = match file.format {
+                        Format::Pdf => import::rejoin(&reading.text),
+                        Format::Markdown | Format::Text => reading.text,
+                    };
                     // In the text, its keys work: Ctrl+Enter, Esc.
                     this.text.update(cx, |text, cx| {
-                        text.set_value(reading.text, window, cx);
+                        text.set_value(shown, window, cx);
                         text.focus(window, cx);
                     });
                     this.step = Step::Confirm(Read {
@@ -1302,6 +1308,11 @@ mod tests {
             "one new file isn't asked about"
         );
         assert!(open.text().starts_with("Alex Rahman\n"));
+        assert!(
+            open.text()
+                .contains("without a single customer-facing outage during the move."),
+            "a sentence the layout broke is on one line"
+        );
         open.set_text("Alex Rahman\nBackend engineer");
         open.save();
         assert_eq!(

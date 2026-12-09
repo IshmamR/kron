@@ -346,8 +346,14 @@ Test set first. Each rule only adds rejections, and each is measured on
   `llm_calls` (migration `0009_kron.sql`). Two prompt changes asking
   DeepSeek Flash to reword more for the job changed nothing (3 and 6 lines
   reworded of about 190, from 8), so the prompt stays.
-- [ ] **Re-join broken lines** in "Check the text": join a line that doesn't end
-  in `.`, `:` or `;` to the next one when it starts in lowercase.
+- [x] **Re-join broken lines** in "Check the text": join a line that doesn't end
+  in `.`, `:` or `;` to the next one when it starts in lowercase (2026-12-09,
+  PDFs only; `?` and `!` end a line too, and an email or link on either side
+  stays apart). Over the 33 CVs in `dummy/`, 253 lines joined; of about 90 read,
+  one was wrong (a "kaggle link: …" line under a bullet). A word broken at
+  a hyphen is joined whole ("administra-tion"), unless it goes on with
+  another hyphen or the CV has it hyphenated elsewhere ("real-time"): 16
+  of 18 right, "full-stack" and "package-level" lose theirs.
 - [x] **A new default dark palette:** Graphite, in place of Orchid's violet
   (2026-11-22; migration `0006_kron.sql` moves installs still on Orchid).
 
