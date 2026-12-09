@@ -1208,7 +1208,7 @@ pub(super) async fn sign_in_with_chatgpt(
     if !signed_in.plan {
         return Err(
             "You signed in, but didn't let Kron use your ChatGPT plan. Continue with ChatGPT \
-             again and allow it, or add a provider with an API key."
+             again and allow it, or add an AI service with an API key."
                 .into(),
         );
     }

@@ -859,8 +859,6 @@ enum Page {
     Import,
 }
 
-/// Whether the sidebar's "Résumés" is highlighted. On the grid the filter
-/// under it carries the highlight; collapsed, the filters aren't there to.
 /// Help, at the foot of the sidebar: what's there to look up, kept out of
 /// the way of the pages.
 fn help_menu(collapsed: bool, primary: Hsla) -> impl IntoElement {
@@ -889,6 +887,8 @@ fn help_menu(collapsed: bool, primary: Hsla) -> impl IntoElement {
         })
 }
 
+/// Whether the sidebar's "Résumés" is highlighted. On the grid the filter
+/// under it carries the highlight; collapsed, the filters aren't there to.
 fn resumes_highlighted(page: Page, sidebar_collapsed: bool) -> bool {
     match page {
         Page::Job => true,

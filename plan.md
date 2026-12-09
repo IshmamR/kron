@@ -308,7 +308,7 @@ Test set first. Each rule only adds rejections, and each is measured on
     and in the note on how to read a résumé.
   - Check these, for Needs review: the filter, "Check this" on a fact, "facts
     to check" on the badge.
-  - Your facts changed since this was written, on the changed-facts notice.
+  - "N facts it used have changed since this was written", on the changed-facts notice.
   - Career facts say what they are, until the note is closed
     (`facts_explained`, migration `0010_kron.sql`; set in the example).
   - The stand-in name has its own Privacy page in Settings.

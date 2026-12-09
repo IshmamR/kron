@@ -986,9 +986,9 @@ impl JobView {
             return None;
         }
         let mut text = if changed == 1 {
-            "Your facts changed since this was written: 1 it used.".to_string()
+            "1 fact it used has changed since this was written.".to_string()
         } else {
-            format!("Your facts changed since this was written: {changed} it used.")
+            format!("{changed} facts it used have changed since this was written.")
         };
         // A fact it left out, like a hidden one shown again, is on no line.
         if resume.lines.iter().any(|line| resume.is_outdated(line)) {

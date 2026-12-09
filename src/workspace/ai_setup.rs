@@ -76,7 +76,7 @@ impl Render for AiSetup {
                     .child(caption(
                         "Next you'll choose what to hide. The rest goes to an AI model, which \
                          finds the facts of your work in it. It runs on your ChatGPT plan, or on \
-                         your own API key, so you pay the provider only for what you use.",
+                         your own API key, so you pay the AI service only for what you use.",
                         cx,
                     )),
             )

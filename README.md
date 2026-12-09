@@ -19,16 +19,16 @@ Written in Rust with [GPUI](https://www.gpui.rs/) and laid out with
   device; you check the text before it's saved.
 - **Find facts** with an AI model. Your name and contact details are replaced
   before anything is sent, and you see what's hidden first. Each fact quotes
-  the document, and anything Kron couldn't match word for word is marked for
-  review.
+  the document, and anything Kron couldn't match word for word is marked to
+  check.
 - **Facts page:** search, edit, hide, merge duplicates, add your own notes.
-- **Jobs:** paste a job's description and generate a résumé for it, with
+- **Jobs:** paste a job's description and write a résumé for it, with
   optional instructions ("lead with the open-source work").
 - **Every line cites its facts.** Select a line to see them, where they came
   from, and the words the line adds. Lines the checker rejects are listed as
   unsupported claims, with a way to add the missing fact.
 - **Edit any line.** If your edit says more than its facts, Kron tells you
-  what; Revert brings back what was generated.
+  what; Revert brings back what was written.
 - **Templates** (Modern, Classic, Sidebar) and paper (A4 or US Letter) change
   the look, not the words. **Export PDF** saves what you see.
 - **Track applications:** log applied, interviews and offers; Kron shows each

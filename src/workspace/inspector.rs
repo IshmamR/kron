@@ -74,7 +74,7 @@ impl RenderOnce for Inspector {
                         .id("left-out-reassurance")
                         .test_support()
                         .child(caption(
-                            "The facts don't back these, so Kron didn't put them on it.",
+                            "The facts don't back these, so Kron didn't put them on the résumé.",
                             cx,
                         )),
                 )
@@ -789,7 +789,7 @@ mod tests {
         assert_eq!(
             claim_reason(&unbacked, false),
             "No fact supports this",
-            "the example's claims can't be added"
+            "an older version's claims can't be acted on"
         );
         assert_eq!(
             claim_reason(

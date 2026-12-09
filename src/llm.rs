@@ -404,8 +404,8 @@ impl fmt::Display for Error {
                 ),
                 "subscription_sharing_user_not_eligible" => write!(
                     formatter,
-                    "Your ChatGPT account can't share its plan with other apps. Add a \
-                     provider with an API key instead."
+                    "Your ChatGPT account can't share its plan with other apps. Add an \
+                     AI service with an API key instead."
                 ),
                 "subscription_sharing_usage_unavailable"
                 | "subscription_sharing_user_unavailable" => {
