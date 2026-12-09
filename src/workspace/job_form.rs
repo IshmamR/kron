@@ -36,9 +36,12 @@ pub struct JobForm {
     link: Entity<InputState>,
     description: Entity<TextareaState>,
     /// What the description gave the title and company, last it was read.
-    /// A field still holding it follows the description; one the user typed
-    /// in is theirs.
+    /// A field still holding it follows the description.
     read: JobAd,
+    /// The user typed in the title or the company, clearing it included:
+    /// it's theirs, and the description no longer fills it.
+    title_typed: bool,
+    company_typed: bool,
     /// Why the job couldn't be added.
     problem: Option<SharedString>,
     /// Why it can't be added yet, said beside the button.
@@ -173,6 +176,18 @@ impl JobForm {
             .into_iter()
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
             .collect();
+        // Only the user's typing says so: filling a field in from the
+        // description sends no event.
+        subscriptions.push(cx.subscribe(&title, |this, _, event: &InputEvent, _| {
+            if let InputEvent::Change = event {
+                this.title_typed = true;
+            }
+        }));
+        subscriptions.push(cx.subscribe(&company, |this, _, event: &InputEvent, _| {
+            if let InputEvent::Change = event {
+                this.company_typed = true;
+            }
+        }));
         subscriptions.push(cx.subscribe_in(
             &description,
             window,
@@ -190,6 +205,8 @@ impl JobForm {
             link,
             description,
             read: JobAd::default(),
+            title_typed: false,
+            company_typed: false,
             problem: None,
             waiting: None,
             intro: "Paste the posting of a role you're interested in.",
@@ -228,14 +245,20 @@ impl JobForm {
     /// empty or still hold what it gave them before.
     fn read_description(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = JobAd::read(&self.description.read(cx).value());
-        for (field, before, now) in [
-            (&self.title, &self.read.role, &read.role),
-            (&self.company, &self.read.company, &read.company),
+        for (field, typed, before, now) in [
+            (&self.title, self.title_typed, &self.read.role, &read.role),
+            (
+                &self.company,
+                self.company_typed,
+                &self.read.company,
+                &read.company,
+            ),
         ] {
             let value = field.read(cx).value().trim().to_owned();
-            if value.is_empty() || before.as_deref() == Some(value.as_str()) {
-                let now = now.clone().unwrap_or_default();
-                field.update(cx, |field, cx| field.set_value(now, window, cx));
+            let follows = value.is_empty() || before.as_deref() == Some(value.as_str());
+            let now = now.as_deref().unwrap_or_default();
+            if !typed && follows && value != now {
+                field.update(cx, |field, cx| field.set_value(now.to_owned(), window, cx));
             }
         }
         self.read = read;
@@ -245,13 +268,15 @@ impl JobForm {
     /// it, for the user to check.
     fn shows_read(&self, cx: &App) -> bool {
         [
-            (&self.title, &self.read.role),
-            (&self.company, &self.read.company),
+            (&self.title, self.title_typed, &self.read.role),
+            (&self.company, self.company_typed, &self.read.company),
         ]
         .into_iter()
-        .any(|(field, read)| {
-            read.as_deref()
-                .is_some_and(|read| field.read(cx).value().trim() == read)
+        .any(|(field, typed, read)| {
+            !typed
+                && read
+                    .as_deref()
+                    .is_some_and(|read| field.read(cx).value().trim() == read)
         })
     }
 
@@ -439,11 +464,7 @@ mod tests {
             })
         };
 
-        cx.simulate_input(
-            "Senior Rust Engineer at Cinder Labs
-
-We build the ingest pipeline.",
-        );
+        cx.simulate_input("Senior Rust Engineer at Cinder Labs\n\nWe build the ingest pipeline.");
         assert_eq!(
             fields(cx),
             ("Senior Rust Engineer".into(), "Cinder Labs".into(), true),
@@ -468,6 +489,51 @@ We build the ingest pipeline.",
             fields(cx),
             ("Rust Engineer".into(), String::new(), false),
             "a guess the description no longer gives goes"
+        );
+    }
+
+    #[test]
+    fn a_field_the_user_cleared_or_typed_the_guess_into_stays_theirs() {
+        let mut app = TestAppContext::single();
+        let (database, _directory) = testing::open_empty(&mut app);
+        let (form, cx) = app.add_window_view({
+            let database = database.clone();
+            |window, cx| JobForm::new(database, window, cx)
+        });
+        let (title, company, description) = form.read_with(cx, |form, _| {
+            (
+                form.title.clone(),
+                form.company.clone(),
+                form.description.clone(),
+            )
+        });
+        let focus_on = |field: &Entity<InputState>, cx: &mut gpui_kit::VisualTestContext| {
+            field.update_in(cx, |field, window, cx| field.focus(window, cx))
+        };
+        form.update_in(cx, |form, window, cx| form.focus(window, cx));
+        cx.simulate_input("Senior Rust Engineer at Cinder Labs");
+
+        focus_on(&title, cx);
+        cx.simulate_keystrokes("ctrl-a backspace");
+        focus_on(&company, cx);
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input("Cinder Labs");
+        description.update_in(cx, |description, window, cx| description.focus(window, cx));
+        cx.simulate_input("\n\nNow hiring.");
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input("Senior Go Engineer at Ledgerline");
+
+        let fields = form.read_with(cx, |form, cx| {
+            (
+                form.title.read(cx).value().to_string(),
+                form.company.read(cx).value().to_string(),
+                form.shows_read(cx),
+            )
+        });
+        assert_eq!(
+            fields,
+            (String::new(), "Cinder Labs".to_owned(), false),
+            "the title the user cleared stays empty, and the company they typed stays theirs"
         );
     }
 
