@@ -291,11 +291,7 @@ impl Inspector {
             .added_as
             .or(hidden_fact.filter(|_| claim.hidden_fact_shown));
 
-        let reason: SharedString = match (resolved, claim.added_as) {
-            (Some(_), Some(_)) => "Added to your facts. Regenerate to use it.".into(),
-            (Some(_), None) => "You showed the fact it needs again. Regenerate to use it.".into(),
-            (None, _) => unsupported_reason(&claim.reason).into(),
-        };
+        let reason = claim_reason(claim, self.line_editor.is_some());
         let action = match (resolved, hidden_fact) {
             (Some(fact), _) => show_in_facts_button(("show-claim-fact", index), fact),
             (None, Some(fact)) => {
@@ -718,6 +714,27 @@ fn show_in_facts_button(id: impl Into<ElementId>, fact: FactId) -> Button {
         .on_click(move |_, window, cx| window.dispatch_action(Box::new(ShowFact { fact }), cx))
 }
 
+/// Why `claim` was left out, or what the user did about it. Where they can
+/// act on it, one no fact backs says how to use it: steering can't put a
+/// claim on the page, a fact can.
+fn claim_reason(claim: &Claim, can_act: bool) -> SharedString {
+    if claim.added_as.is_some() {
+        return "Added to your facts. Regenerate to use it.".into();
+    }
+    match claim.reason {
+        UnsupportedReason::UsesHiddenFact(_) if claim.hidden_fact_shown => {
+            "You showed the fact it needs again. Regenerate to use it.".into()
+        }
+        UnsupportedReason::UsesHiddenFact(_) => unsupported_reason(&claim.reason).into(),
+        _ if can_act => format!(
+            "{}. If it's true, add it as a fact and regenerate.",
+            unsupported_reason(&claim.reason)
+        )
+        .into(),
+        _ => unsupported_reason(&claim.reason).into(),
+    }
+}
+
 fn unsupported_reason(reason: &UnsupportedReason) -> String {
     match reason {
         UnsupportedReason::InventedFigure(figure) => {
@@ -741,6 +758,43 @@ fn unsupported_reason(reason: &UnsupportedReason) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_left_out_claim_says_how_to_use_it_where_it_can_be_added() {
+        let claim = |reason, added_as, hidden_fact_shown| Claim {
+            id: ClaimId(Uuid::nil()),
+            text: "Fixed the flaky deploys.".into(),
+            reason,
+            added_as,
+            hidden_fact_shown,
+        };
+        let fact = FactId(Uuid::nil());
+        let unbacked = claim(UnsupportedReason::NoSupportingFact, None, false);
+        assert_eq!(
+            claim_reason(&unbacked, true),
+            "No fact supports this. If it's true, add it as a fact and regenerate."
+        );
+        assert_eq!(
+            claim_reason(&unbacked, false),
+            "No fact supports this",
+            "the example's claims can't be added"
+        );
+        assert_eq!(
+            claim_reason(
+                &claim(UnsupportedReason::NoSupportingFact, Some(fact), false),
+                true
+            ),
+            "Added to your facts. Regenerate to use it."
+        );
+        assert_eq!(
+            claim_reason(
+                &claim(UnsupportedReason::UsesHiddenFact(fact), None, false),
+                true
+            ),
+            "Relies on a fact you hid",
+            "showing the fact is its way back, not adding one"
+        );
+    }
 
     #[test]
     fn the_words_a_line_used_are_found_in_its_fact_whatever_their_case() {
