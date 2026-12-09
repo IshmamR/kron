@@ -29,10 +29,12 @@ use gpui_kit::{
 };
 use rusqlite::{Connection, OptionalExtension};
 
+use super::ShowFacts;
 use super::ai_setup::{AiSetup, AiSetupEvent};
-use super::parts::{call_failed, caption, notice, notify, page_title, text_field};
+use super::parts::{
+    call_failed, caption, notice, notify, page_title, set_up_ai_notice, text_field,
+};
 use super::redaction_check::{RedactionCheck, RedactionCheckEvent};
-use super::{SetUpAi, ShowFacts};
 use crate::database::{Database, Error};
 use crate::import::{self, Format, Warning, name};
 use crate::llm::{self, Purpose};
@@ -599,18 +601,10 @@ impl ImportPage {
             Ok(Some(assigned)) => assigned,
             Ok(None) => {
                 notify(
-                    Notification::warning(format!(
-                        "To find the facts in {label}, set up an AI provider."
-                    ))
-                    .action(|_, _, cx| {
-                        Button::new("set-up-ai")
-                            .label("Set up AI")
-                            .with_size(CONTROL)
-                            .on_click(cx.listener(|notification, _, window, cx| {
-                                notification.dismiss(window, cx);
-                                window.dispatch_action(Box::new(SetUpAi), cx);
-                            }))
-                    }),
+                    set_up_ai_notice(
+                        format!("To find the facts in {label}, set up an AI provider."),
+                        Purpose::ExtractFacts,
+                    ),
                     window,
                     cx,
                 );
@@ -1027,7 +1021,6 @@ enum Step {
     },
 }
 
-/// A document just saved, on its way to being checked.
 /// The notification saying a document's facts were found. Its button keeps it
 /// up until closed, so it's tagged for the workspace to close once the user
 /// has moved on to a résumé.
@@ -1047,6 +1040,7 @@ pub(super) fn facts_found(message: String, document: DocumentId) -> Notification
         })
 }
 
+/// A document just saved, on its way to being checked.
 struct Saved {
     document: DocumentId,
     /// Its file's name, or "your text".

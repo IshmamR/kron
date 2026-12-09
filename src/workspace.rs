@@ -22,7 +22,7 @@ mod stand_in_name;
 #[cfg(test)]
 mod testing;
 
-use parts::CONTROL;
+use parts::{CONTROL, SetUpAiNotice};
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -41,7 +41,7 @@ use gpui_kit::{
 };
 
 use crate::appearance::{Appearance, Motion, Palettes, TextSize};
-use crate::database::schema::{self, Documents, FactSources, Facts, LlmRuns};
+use crate::database::schema::{self, Documents, FactSources, Facts, LlmAssignments, LlmRuns};
 use crate::database::{Changed, Database};
 use crate::llm::{self, Purpose};
 use crate::model::extraction;
@@ -237,36 +237,47 @@ impl Workspace {
         resume_grid.focus_handle(cx).focus(window, cx);
 
         let mut subscriptions = vec![
-            cx.subscribe(&database, |this, database, changed: &Changed, cx| {
-                if changed.touches(Facts) {
-                    this.count_needs_review(cx);
-                }
-                if changed.touches(Documents)
-                    || changed.touches(FactSources)
-                    || changed.touches(LlmRuns)
-                {
-                    this.read_unread(cx);
-                }
-                // Read back, not set where they're chosen, so a change synced
-                // from another device applies the same way.
-                if changed.touches(schema::Settings) {
-                    match settings::Settings::read(database.read(cx).connection()) {
-                        Ok(stored) => apply_settings(stored, cx),
-                        Err(error) => eprintln!("workspace: couldn't read the settings: {error}"),
+            cx.subscribe_in(
+                &database,
+                window,
+                |this, database, changed: &Changed, window, cx| {
+                    if changed.touches(LlmAssignments) {
+                        this.close_set_up_ai(window, cx);
                     }
-                }
-                if changed.touches(schema::DeviceSettings) {
-                    match DeviceSettings::read(database.read(cx).device_connection()) {
-                        Ok(device) if device.text_size != TextSize::current(cx) => {
-                            device.text_size.set(cx)
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            eprintln!("workspace: couldn't read this device's settings: {error}")
+                    if changed.touches(Facts) {
+                        this.count_needs_review(cx);
+                    }
+                    if changed.touches(Documents)
+                        || changed.touches(FactSources)
+                        || changed.touches(LlmRuns)
+                    {
+                        this.read_unread(cx);
+                    }
+                    // Read back, not set where they're chosen, so a change synced
+                    // from another device applies the same way.
+                    if changed.touches(schema::Settings) {
+                        match settings::Settings::read(database.read(cx).connection()) {
+                            Ok(stored) => apply_settings(stored, cx),
+                            Err(error) => {
+                                eprintln!("workspace: couldn't read the settings: {error}")
+                            }
                         }
                     }
-                }
-            }),
+                    if changed.touches(schema::DeviceSettings) {
+                        match DeviceSettings::read(database.read(cx).device_connection()) {
+                            Ok(device) if device.text_size != TextSize::current(cx) => {
+                                device.text_size.set(cx)
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                eprintln!(
+                                    "workspace: couldn't read this device's settings: {error}"
+                                )
+                            }
+                        }
+                    }
+                },
+            ),
             cx.observe_window_bounds(window, |this, window, cx| this.save_window_soon(window, cx)),
             cx.subscribe_in(
                 &resume_grid,
@@ -650,7 +661,26 @@ impl Workspace {
         if let Some(settings) = &self.settings_page {
             settings.focus_handle(cx).focus(window, cx);
         }
+        // Settings is where it points, and it would cover the AI page.
+        if window.root::<Root>().flatten().is_some() {
+            window.remove_notification::<SetUpAiNotice>(cx);
+        }
         cx.notify();
+    }
+
+    /// Closes the notification asking for an AI provider for each purpose
+    /// one now does.
+    fn close_set_up_ai(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.root::<Root>().flatten().is_none() {
+            return;
+        }
+        for purpose in [Purpose::ExtractFacts, Purpose::GenerateResume] {
+            match llm::assigned(self.database.read(cx).device_connection(), purpose) {
+                Ok(Some(_)) => window.remove_notification1::<SetUpAiNotice>(purpose.stored(), cx),
+                Ok(None) => {}
+                Err(error) => eprintln!("workspace: couldn't read the AI provider: {error}"),
+            }
+        }
     }
 
     fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1109,6 +1139,97 @@ mod tests {
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         cx.update(|window, _| assert!(window.try_find("show-facts").is_none()));
+    }
+
+    /// A workspace in a window with the kit's Root, which draws
+    /// notifications as in the app.
+    fn open_rooted(
+        app: &mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<Database>,
+        &mut VisualTestContext,
+        TemporaryDirectory,
+    ) {
+        let (database, directory) = testing::open_sample(app);
+        let mut workspace = None;
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Workspace::new(database.clone(), window, cx));
+            workspace = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let Some(workspace) = workspace else {
+            panic!("the window built no workspace");
+        };
+        cx.run_until_parked();
+        (workspace, database, cx, directory)
+    }
+
+    fn notification_count(cx: &mut VisualTestContext) -> usize {
+        // Past a closed one's exit animation.
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.notifications(cx).len())
+    }
+
+    #[test]
+    fn opening_settings_closes_the_set_up_ai_notification() {
+        let mut app = TestAppContext::single();
+        let (_workspace, _database, cx, _directory) = open_rooted(&mut app);
+        cx.update(|window, cx| {
+            window.push_notification(
+                parts::set_up_ai_notice("To write a résumé…", Purpose::GenerateResume),
+                cx,
+            )
+        });
+        assert_eq!(notification_count(cx), 1);
+        cx.dispatch_action(ShowSettings);
+        assert_eq!(
+            notification_count(cx),
+            0,
+            "it would cover the page it points to"
+        );
+    }
+
+    #[test]
+    fn a_provider_closes_the_set_up_ai_notification_for_what_it_does() {
+        let mut app = TestAppContext::single();
+        let (_workspace, database, cx, _directory) = open_rooted(&mut app);
+        cx.update(|window, cx| {
+            window.push_notification(
+                parts::set_up_ai_notice("To find the facts…", Purpose::ExtractFacts),
+                cx,
+            );
+            window.push_notification(
+                parts::set_up_ai_notice("To write a résumé…", Purpose::GenerateResume),
+                cx,
+            );
+        });
+        assert_eq!(notification_count(cx), 2);
+        testing::run(cx, &database, |write| {
+            let provider =
+                llm::add_provider(write, "DeepSeek", "deepseek", None, "deepseek-flash")?;
+            // Not the default, so only writing has a provider.
+            llm::assign(write, None, None)?;
+            llm::assign(
+                write,
+                Some(Purpose::GenerateResume),
+                Some((provider, "deepseek-flash")),
+            )
+        });
+        assert_eq!(notification_count(cx), 1, "finding facts still has none");
+        let providers = database.read_with(cx, |database, _| {
+            llm::providers(database.device_connection())
+        });
+        let provider = match providers.as_deref() {
+            Ok([provider]) => provider.id,
+            other => panic!("one provider saved, not {other:?}"),
+        };
+        testing::run(cx, &database, move |write| {
+            llm::assign(write, None, Some((provider, "deepseek-flash")))
+        });
+        assert_eq!(notification_count(cx), 0);
     }
 
     #[test]

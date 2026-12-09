@@ -3,11 +3,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::SetUpAi;
 use super::application_view::{self, ApplicationView, ApplicationViewEvent};
 use super::inspector::{Inspection, Inspector, LINE_EDITOR_CONTEXT};
 use super::instructions_form::{InstructionsForm, InstructionsFormEvent};
-use super::parts::{COMPACT, CONTROL, call_failed, notify};
+use super::parts::{COMPACT, CONTROL, call_failed, notify, set_up_ai_notice};
 use super::previews::{self, Previews, Render as PageRender, RenderedPages};
 use crate::database::schema::{
     Blocks, DocumentTexts, Documents, Entries, Events, FactSources, FactVersions, Facts,
@@ -1141,16 +1140,9 @@ impl JobView {
             Ok(Some(assigned)) => assigned,
             Ok(None) => {
                 notify(
-                    Notification::warning("To write a résumé, set up an AI provider.").action(
-                        |_, _, cx| {
-                            Button::new("set-up-ai")
-                                .label("Set up AI")
-                                .with_size(CONTROL)
-                                .on_click(cx.listener(|notification, _, window, cx| {
-                                    notification.dismiss(window, cx);
-                                    window.dispatch_action(Box::new(SetUpAi), cx);
-                                }))
-                        },
+                    set_up_ai_notice(
+                        "To write a résumé, set up an AI provider.",
+                        Purpose::GenerateResume,
                     ),
                     window,
                     cx,

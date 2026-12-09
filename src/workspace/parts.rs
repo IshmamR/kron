@@ -15,7 +15,9 @@ use gpui_kit::{
 
 use rusqlite::Connection;
 
+use super::SetUpAi;
 use crate::database::Error;
+use crate::llm::Purpose;
 use crate::model::{EntryId, FactId, FactKind};
 
 /// The height of buttons and fields: 32 px, as Windows' Fluent and GNOME's
@@ -88,7 +90,6 @@ pub fn notice(text: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
         .child(text.into())
 }
 
-/// A page's name at its top, the same size on every page.
 /// A failed call's message, with Manage usage as its action when the
 /// ChatGPT plan's limit was reached, as OpenAI's guidelines ask.
 pub fn call_failed(message: String, usage_limit: bool) -> Notification {
@@ -105,6 +106,27 @@ pub fn call_failed(message: String, usage_limit: bool) -> Notification {
     }
 }
 
+/// Tags the notification asking for an AI provider, keyed by what it was
+/// needed for: it stays up until closed, so the workspace closes it once
+/// Settings opens or a provider takes on that purpose.
+pub struct SetUpAiNotice;
+
+/// Asks for an AI provider, `message` saying what for.
+pub fn set_up_ai_notice(message: impl Into<SharedString>, purpose: Purpose) -> Notification {
+    Notification::warning(message)
+        .id1::<SetUpAiNotice>(purpose.stored())
+        .action(|_, _, cx| {
+            Button::new("set-up-ai")
+                .label("Set up AI")
+                .with_size(CONTROL)
+                .on_click(cx.listener(|notification, _, window, cx| {
+                    notification.dismiss(window, cx);
+                    window.dispatch_action(Box::new(SetUpAi), cx);
+                }))
+        })
+}
+
+/// A page's name at its top, the same size on every page.
 pub fn page_title(text: impl Into<SharedString>) -> Div {
     div()
         .text_2xl()
