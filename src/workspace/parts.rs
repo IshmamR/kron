@@ -11,8 +11,8 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, Root, Sizable, Size, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
-    Action, AnyElement, App, Div, Entity, Focusable, FontWeight, HighlightStyle, Hsla, IntoElement,
-    Keystroke, MouseButton, SharedString, StyledText, Window, div, prelude::*, px,
+    Action, AnyElement, App, Div, Entity, Focusable, FontWeight, Global, HighlightStyle, Hsla,
+    IntoElement, Keystroke, MouseButton, SharedString, StyledText, Window, div, prelude::*, px,
 };
 
 use rusqlite::Connection;
@@ -148,6 +148,22 @@ pub fn explainer(text: &'static str, close: Button, cx: &App) -> Div {
         )
         .child(div().flex_1().min_w_0().child(text))
         .child(close.icon(IconName::Close).ghost().with_size(COMPACT))
+}
+
+/// Set once the user has moved with the arrow keys, this session: hints for
+/// them show only to someone who uses them, not as clutter to everyone else.
+struct ArrowKeysUsed;
+
+impl Global for ArrowKeysUsed {}
+
+pub fn arrow_keys_used(cx: &App) -> bool {
+    cx.has_global::<ArrowKeysUsed>()
+}
+
+pub fn note_arrow_keys(cx: &mut App) {
+    if !arrow_keys_used(cx) {
+        cx.set_global(ArrowKeysUsed);
+    }
 }
 
 /// A page's name at its top, the same size on every page.

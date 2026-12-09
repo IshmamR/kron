@@ -323,8 +323,12 @@ Test set first. Each rule only adds rejections, and each is measured on
 - [x] **The "Set up AI" toast** is hidden on the AI settings page, and goes away
   once a service is added (2026-12-09). Opening Settings closes it, and a
   provider closes the one for what it now does (finding facts or writing).
-- [ ] **Keyboard hints** appear only after the first arrow key. "Keyboard
-  shortcuts" moves to a Help menu and Ctrl+/.
+- [x] **Keyboard hints** appear only after the first arrow key. "Keyboard
+  shortcuts" moves to a Help menu and Ctrl+/ (2026-12-09). The grid's and
+  the inspector's arrow hints show once the arrows have been used, for the
+  rest of the session. Help, at the foot of the sidebar, has Keyboard
+  shortcuts (Ctrl+/) and "Show the tips again", which brings back the notes
+  on how to read a résumé and what career facts are.
 - [x] **The new job form** (2026-12-09):
   - The description box comes first, with the cursor in it.
   - The placeholders begin "e.g." (the kit already draws them lighter).

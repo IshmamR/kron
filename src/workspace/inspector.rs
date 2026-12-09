@@ -17,8 +17,8 @@ use uuid::Uuid;
 use super::ShowFact;
 use super::job_view::{ShownLine, ShownResume};
 use super::parts::{
-    Source, caption, card, entry_label, fact_kind_label, fact_status, heading, key_hint, notice,
-    source_excerpt, sources, text_field,
+    Source, arrow_keys_used, caption, card, entry_label, fact_kind_label, fact_status, heading,
+    key_hint, notice, source_excerpt, sources, text_field,
 };
 use crate::database::{Database, Error};
 use crate::model::verifier::GivenFact;
@@ -57,7 +57,9 @@ impl RenderOnce for Inspector {
             None => v_flex()
                 .gap_2()
                 .child(caption("Select a line to see the facts it came from.", cx))
-                .child(key_hint(&["↑", "↓"], "move between lines", cx))
+                .when(arrow_keys_used(cx), |this| {
+                    this.child(key_hint(&["↑", "↓"], "move between lines", cx))
+                })
                 .into_any_element(),
         };
 

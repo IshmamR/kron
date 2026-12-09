@@ -168,6 +168,13 @@ pub fn set_facts_explained(write: &mut Write) -> Result<(), Error> {
     write.set(settings::FACTS_EXPLAINED, 1, &true)
 }
 
+/// Shows the notes that explain a page again: how to read a résumé, and what
+/// career facts are.
+pub fn show_tips_again(write: &mut Write) -> Result<(), Error> {
+    write.set(settings::RESUME_LINES_EXPLAINED, 1, &false)?;
+    write.set(settings::FACTS_EXPLAINED, 1, &false)
+}
+
 /// The made-up name sent to models in place of the user's.
 pub fn stand_in_name(connection: &Connection) -> Result<String, Error> {
     Ok(connection.query_row("SELECT stand_in_name FROM settings", [], |row| row.get(0))?)

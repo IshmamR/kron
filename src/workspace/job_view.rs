@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::application_view::{self, ApplicationView, ApplicationViewEvent};
 use super::inspector::{Inspection, Inspector, LINE_EDITOR_CONTEXT};
 use super::instructions_form::{InstructionsForm, InstructionsFormEvent};
-use super::parts::{CONTROL, call_failed, explainer, notify, set_up_ai_notice};
+use super::parts::{CONTROL, call_failed, explainer, note_arrow_keys, notify, set_up_ai_notice};
 use super::previews::{self, Previews, Render as PageRender, RenderedPages};
 use crate::database::schema::{
     Blocks, DocumentTexts, Documents, Entries, Events, FactSources, FactVersions, Facts,
@@ -504,6 +504,7 @@ impl JobView {
     }
 
     fn move_selection(&mut self, forward: bool, cx: &mut Context<Self>) {
+        note_arrow_keys(cx);
         if self.tab != Tab::Resume {
             return;
         }
@@ -3077,7 +3078,14 @@ mod tests {
         use gpui_kit::test::TestWindowExt;
 
         let mut app = TestAppContext::single();
-        let view = open(&mut app, "Cinder Labs");
+        let mut view = open(&mut app, "Cinder Labs");
+        view.cx.update(|window, cx| window.render_frame(cx));
+        assert!(
+            view.cx.debug_bounds("kbd:↑").is_none(),
+            "no hint before the arrow keys are used"
+        );
+        // A line selected with them, then none, as the hint shows.
+        view.keys("down escape");
         for width in [720., 1100., 1500.] {
             view.cx.simulate_resize(gpui_kit::size(px(width), px(720.)));
             view.cx.run_until_parked();

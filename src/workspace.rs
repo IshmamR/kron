@@ -26,6 +26,7 @@ use parts::{CONTROL, SetUpAiNotice};
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::sidebar::{
     Sidebar, SidebarCollapsible, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem,
@@ -36,8 +37,8 @@ use gpui_kit::component::{
     ActiveTheme, Collapsible, Icon, IconName, Root, Sizable, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::{
-    Action, App, Bounds, Context, Entity, Focusable, IntoElement, KeyBinding, Pixels, Rems,
-    SharedString, Subscription, Task, Window, WindowBounds, actions, div, prelude::*, px,
+    Action, Anchor, App, Bounds, Context, Entity, Focusable, Hsla, IntoElement, KeyBinding, Pixels,
+    Rems, SharedString, Subscription, Task, Window, WindowBounds, actions, div, prelude::*, px,
 };
 
 use crate::appearance::{Appearance, Motion, Palettes, TextSize};
@@ -76,7 +77,10 @@ actions!(
         SetUpAi,
         ShowSettings,
         LeaveSettings,
-        ShowFacts
+        ShowFacts,
+        /// Shows the notes that explain the résumé and Career facts pages
+        /// again.
+        ShowTipsAgain
     ]
 );
 
@@ -182,6 +186,9 @@ impl Render for Workspace {
                 this.open_page(Page::Facts, window, cx)
             }))
             .on_action(|_: &ShowShortcuts, window, cx| shortcuts::open(window, cx))
+            .on_action(cx.listener(|this, _: &ShowTipsAgain, _, cx| {
+                this.database.read(cx).queue(settings::show_tips_again);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(
                 cx.listener(|this, _: &Undo, window, cx| this.undo_or_redo(false, window, cx)),
@@ -743,64 +750,54 @@ impl Workspace {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)));
         // The footer isn't one of the sidebar's groups, so it's told it's
         // collapsed and rendered here.
-        let footer_menu = SidebarMenu::new()
-            .gap_1()
-            .collapsed(collapsed)
-            .child(
-                SidebarMenuItem::new("Keyboard shortcuts")
-                    .h_7()
-                    .icon(
-                        Icon::new(gpui_kit::assets::IconName::Keyboard)
-                            .small()
-                            .text_color(primary),
-                    )
-                    .on_click(|_, window, cx| shortcuts::open(window, cx)),
-            )
-            .child(
-                SidebarMenuItem::new("Settings")
-                    .h_7()
-                    .icon(nav_icon(IconName::Settings))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.show_settings(None, window, cx)),
-                    ),
-            );
-        let footer_menu = footer_menu.render("footer-menu", window, cx);
-        let footer = v_flex().w_full().gap_1().child(footer_menu).child(
-            h_flex()
-                .w_full()
-                .border_t_1()
-                .border_color(sidebar_border)
-                .pt_1()
-                .when_else(
-                    collapsed,
-                    |this| this.justify_center(),
-                    |this| {
-                        this.gap_1()
-                            .child(
-                                Button::new("undo")
-                                    .ghost()
-                                    .with_size(CONTROL)
-                                    .icon(IconName::Undo2)
-                                    .tooltip_with_action("Undo", &Undo, None)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.undo_or_redo(false, window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new("redo")
-                                    .ghost()
-                                    .with_size(CONTROL)
-                                    .icon(IconName::Redo2)
-                                    .tooltip_with_action("Redo", &Redo, None)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.undo_or_redo(true, window, cx)
-                                    })),
-                            )
-                            .child(div().flex_1())
-                    },
-                )
-                .child(toggle),
+        let footer_menu = SidebarMenu::new().gap_1().collapsed(collapsed).child(
+            SidebarMenuItem::new("Settings")
+                .h_7()
+                .icon(nav_icon(IconName::Settings))
+                .on_click(cx.listener(|this, _, window, cx| this.show_settings(None, window, cx))),
         );
+        let footer_menu = footer_menu.render("footer-menu", window, cx);
+        let footer = v_flex()
+            .w_full()
+            .gap_1()
+            .child(help_menu(collapsed, primary))
+            .child(footer_menu)
+            .child(
+                h_flex()
+                    .w_full()
+                    .border_t_1()
+                    .border_color(sidebar_border)
+                    .pt_1()
+                    .when_else(
+                        collapsed,
+                        |this| this.justify_center(),
+                        |this| {
+                            this.gap_1()
+                                .child(
+                                    Button::new("undo")
+                                        .ghost()
+                                        .with_size(CONTROL)
+                                        .icon(IconName::Undo2)
+                                        .tooltip_with_action("Undo", &Undo, None)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.undo_or_redo(false, window, cx)
+                                        })),
+                                )
+                                .child(
+                                    Button::new("redo")
+                                        .ghost()
+                                        .with_size(CONTROL)
+                                        .icon(IconName::Redo2)
+                                        .tooltip_with_action("Redo", &Redo, None)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.undo_or_redo(true, window, cx)
+                                        })),
+                                )
+                                .child(div().flex_1())
+                        },
+                    )
+                    .child(toggle),
+            );
 
         let library = SidebarMenu::new()
             .gap_1()
@@ -864,6 +861,34 @@ enum Page {
 
 /// Whether the sidebar's "Résumés" is highlighted. On the grid the filter
 /// under it carries the highlight; collapsed, the filters aren't there to.
+/// Help, at the foot of the sidebar: what's there to look up, kept out of
+/// the way of the pages.
+fn help_menu(collapsed: bool, primary: Hsla) -> impl IntoElement {
+    // Laid out as the sidebar's items are, not centred as a button's are.
+    let content = h_flex()
+        .w_full()
+        .gap_2()
+        .text_sm()
+        .when(collapsed, |this| this.justify_center())
+        .child(
+            Icon::new(gpui_kit::assets::IconName::CircleQuestionMark)
+                .small()
+                .text_color(primary),
+        )
+        .when(!collapsed, |this| this.child("Help"));
+    Button::new("help")
+        .ghost()
+        .h_7()
+        .w_full()
+        .px_2()
+        .child(content)
+        .when(collapsed, |this| this.tooltip("Help"))
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, |menu, _, _| {
+            menu.menu("Keyboard shortcuts", Box::new(ShowShortcuts))
+                .menu("Show the tips again", Box::new(ShowTipsAgain))
+        })
+}
+
 fn resumes_highlighted(page: Page, sidebar_collapsed: bool) -> bool {
     match page {
         Page::Job => true,
@@ -1233,6 +1258,26 @@ mod tests {
     }
 
     #[test]
+    fn help_shows_the_tips_again() {
+        let mut app = TestAppContext::single();
+        let mut open = open(&mut app);
+        open.run(|write| {
+            settings::set_resume_lines_explained(write)?;
+            settings::set_facts_explained(write)
+        });
+        open.cx.dispatch_action(ShowTipsAgain);
+        testing::settle(open.cx, &open.database);
+        let explained = open.database.read_with(open.cx, |database, _| {
+            let connection = database.connection();
+            Ok::<_, Error>((
+                settings::resume_lines_explained(connection)?,
+                settings::facts_explained(connection)?,
+            ))
+        });
+        assert!(matches!(explained, Ok((false, false))), "{explained:?}");
+    }
+
+    #[test]
     fn open_line_opens_the_job_with_the_line_selected() {
         let mut app = TestAppContext::single();
         let mut open = open(&mut app);
@@ -1403,7 +1448,7 @@ mod tests {
             open.cx.update(|window, _| {
                 (
                     window.find("new-job").bounds().size.height,
-                    // "Keyboard shortcuts", as wide as the sidebar's insides.
+                    // "Settings", as wide as the sidebar's insides.
                     window.find("footer-menu-0").bounds().size.width,
                 )
             })

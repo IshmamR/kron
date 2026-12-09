@@ -19,7 +19,9 @@ use gpui_kit::{
 use rusqlite::Connection;
 
 use super::application_view;
-use super::parts::{key_hint, page_title, search_suffix, text_field};
+use super::parts::{
+    arrow_keys_used, key_hint, note_arrow_keys, page_title, search_suffix, text_field,
+};
 use super::previews::{self, Previews, Render as PageRender};
 use crate::database::schema::{Events, FactVersions, Facts, Generations, Jobs, UnsupportedClaims};
 use crate::database::{Changed, Database, Error};
@@ -351,7 +353,7 @@ impl Render for ResumeGrid {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(job_count_label(jobs.len(), job_count))
-                    .when(padding == GRID_PADDING, |this| {
+                    .when(padding == GRID_PADDING && arrow_keys_used(cx), |this| {
                         this.child(
                             h_flex()
                                 .gap_3()
@@ -492,6 +494,7 @@ impl ResumeGrid {
 
     /// Moves by `offset` cards; a move past either end is ignored.
     fn move_selection(&mut self, offset: isize, cx: &mut Context<Self>) {
+        note_arrow_keys(cx);
         let jobs = self.visible_jobs(Utc::now());
         let current = self
             .selected
@@ -1113,6 +1116,19 @@ mod tests {
         }
         let halcyon = grid.job("Halcyon Cloud");
         assert!(grid.current(halcyon).is_none());
+    }
+
+    #[test]
+    fn the_arrow_key_hint_shows_once_the_arrow_keys_are_used() {
+        use gpui_kit::test::TestWindowExt;
+
+        let mut app = TestAppContext::single();
+        let mut grid = open(&mut app);
+        grid.cx.update(|window, cx| window.render_frame(cx));
+        assert!(grid.cx.debug_bounds("kbd:←").is_none(), "not for the mouse");
+        grid.keys("right");
+        grid.cx.update(|window, cx| window.render_frame(cx));
+        assert!(grid.cx.debug_bounds("kbd:←").is_some());
     }
 
     #[test]
