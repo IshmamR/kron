@@ -2,6 +2,7 @@ use super::parts::COMPACT;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement;
@@ -66,6 +67,16 @@ impl RenderOnce for Inspector {
         } else {
             v_flex()
                 .gap_2()
+                .child(
+                    div()
+                        .id("left-out-reassurance")
+                        .test_support()
+                        .child(caption(
+                            "None of these are on the résumé: Kron keeps off what the facts \
+                             don't back.",
+                            cx,
+                        )),
+                )
                 .children(
                     claims
                         .iter()

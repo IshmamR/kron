@@ -307,7 +307,8 @@ Test set first. Each rule only adds rejections, and each is measured on
   - Your facts changed since this was written.
   - A one-line explanation of Career facts on the first visit.
   - Move the stand-in name under Privacy.
-- [ ] **A reassuring heading** above the left-out list.
+- [x] **A reassuring heading** above the left-out list (2026-12-09): "None
+  of these are on the résumé: Kron keeps off what the facts don't back."
 - [x] **A left-out line says how to use it:** "If it's true, add it as a fact
   and regenerate." Steering can't put a claim on the page, so a user who asks
   for one ("say I fixed…") sees it left out with no next step (2026-11-22).

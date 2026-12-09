@@ -3079,6 +3079,18 @@ mod tests {
         });
     }
 
+    #[test]
+    fn the_left_out_list_says_its_lines_are_kept_off_the_resume() {
+        use gpui_kit::test::TestWindowExt;
+
+        let mut app = TestAppContext::single();
+        let view = open(&mut app, "Cinder Labs");
+        view.cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("left-out-reassurance").visible());
+        });
+    }
+
     /// The hint once wrapped between its arrows, ending one line on ↑.
     #[test]
     fn the_source_hint_keeps_its_arrow_keys_together() {
