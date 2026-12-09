@@ -319,11 +319,17 @@ Test set first. Each rule only adds rejections, and each is measured on
   provider closes the one for what it now does (finding facts or writing).
 - [ ] **Keyboard hints** appear only after the first arrow key. "Keyboard
   shortcuts" moves to a Help menu and Ctrl+/.
-- [ ] **The new job form:**
-  - The description box comes first.
-  - The placeholder becomes "e.g. …", in lighter text.
+- [x] **The new job form** (2026-12-09):
+  - The description box comes first, with the cursor in it.
+  - The placeholders begin "e.g." (the kit already draws them lighter).
   - Role and company are filled in from the description, for the user to
-    confirm.
+    confirm ("Filled in from the description. Check they're right."). Rules,
+    no AI call: a labelled line, a title at the top ("… at Company", or
+    under the company's name as LinkedIn's copy), "About Company", and the
+    first sentences ("Company is a…", "We're hiring a senior engineer…").
+    Anything else stays empty. On `generation/jobs.txt` (no title lines) it
+    gives 8 of 8 roles, shorter than the ads' own titles, and 5 of 8
+    companies, none wrong. A field the user typed in is never changed.
 - [x] **Preview zoom:** Ctrl + / − / 0, and "fit width" (2026-11-22). Zoom
   is a vertical pill at the pages' bottom right (+, −, fit width, back to
   100%; the percentage is in the tooltips). The template and paper

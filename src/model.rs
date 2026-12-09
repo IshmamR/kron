@@ -2,6 +2,7 @@ mod application;
 pub mod commands;
 pub mod extraction;
 pub mod generation;
+pub mod job_ad;
 pub mod meaning_check;
 pub mod redaction;
 pub mod sample;

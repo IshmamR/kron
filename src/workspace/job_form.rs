@@ -1,10 +1,11 @@
-// The form a job is added with: its title, company, link and the
-// description pasted from the posting. Fetching the description from the
-// link comes later, so the link is kept.
+// The form a job is added with: the description pasted from the posting
+// first, then its title and company, filled in from the description for the
+// user to confirm, and its link. Fetching the description from the link
+// comes later, so the link is kept.
 
 use super::parts::CONTROL;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
 use gpui_kit::{
     App, AppContext, Context, Entity, EventEmitter, IntoElement, SharedString, Subscription, Task,
@@ -15,6 +16,7 @@ use super::parts::{caption, text_field};
 use crate::database::Database;
 use crate::model::JobId;
 use crate::model::commands::{self, NewJob};
+use crate::model::job_ad::JobAd;
 
 /// The longest each field may be, in characters, as the database keeps them.
 const TITLE_LENGTH: usize = 256;
@@ -33,6 +35,10 @@ pub struct JobForm {
     company: Entity<InputState>,
     link: Entity<InputState>,
     description: Entity<TextareaState>,
+    /// What the description gave the title and company, last it was read.
+    /// A field still holding it follows the description; one the user typed
+    /// in is theirs.
+    read: JobAd,
     /// Why the job couldn't be added.
     problem: Option<SharedString>,
     /// Why it can't be added yet, said beside the button.
@@ -65,32 +71,6 @@ impl Render for JobForm {
             .gap_4()
             .child(caption(self.intro, cx))
             .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .gap_1()
-                            .min_w_0()
-                            .child(label("Role"))
-                            .child(text_field(Input::new(&self.title), &self.title, cx)),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_1()
-                            .child(label("Company"))
-                            .child(text_field(Input::new(&self.company), &self.company, cx)),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(label("Posting link (optional)"))
-                    .child(text_field(Input::new(&self.link), &self.link, cx)),
-            )
-            .child(
                 v_flex()
                     .gap_1()
                     .child(label("Job description"))
@@ -99,6 +79,46 @@ impl Render for JobForm {
                         &self.description,
                         cx,
                     )),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(label("Role"))
+                                    .child(text_field(Input::new(&self.title), &self.title, cx)),
+                            )
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(label("Company"))
+                                    .child(text_field(
+                                        Input::new(&self.company),
+                                        &self.company,
+                                        cx,
+                                    )),
+                            ),
+                    )
+                    .when(self.shows_read(cx), |this| {
+                        this.child(caption(
+                            "Filled in from the description. Check they're right.",
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(label("Posting link (optional)"))
+                    .child(text_field(Input::new(&self.link), &self.link, cx)),
             )
             .children(
                 self.problem
@@ -140,13 +160,9 @@ impl JobForm {
         let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
-        let title = input("Senior Backend Engineer", window, cx);
-        let company = input("Company", window, cx);
-        let link = input(
-            "The posting's address, if you'd like to keep it",
-            window,
-            cx,
-        );
+        let title = input("e.g. Senior Backend Engineer", window, cx);
+        let company = input("e.g. Cinder Labs", window, cx);
+        let link = input("e.g. https://cinderlabs.com/careers/backend", window, cx);
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(8, 16)
@@ -157,16 +173,26 @@ impl JobForm {
             .into_iter()
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
             .collect();
-        subscriptions.push(cx.observe(&description, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.subscribe_in(
+            &description,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::Change = event {
+                    this.read_description(window, cx);
+                    cx.notify();
+                }
+            },
+        ));
         Self {
             database,
             title,
             company,
             link,
             description,
+            read: JobAd::default(),
             problem: None,
             waiting: None,
-            intro: "Add the role you're interested in and the posting it belongs to.",
+            intro: "Paste the posting of a role you're interested in.",
             add_label: "Add job",
             cancel_label: "Cancel",
             task: Task::ready(()),
@@ -191,10 +217,42 @@ impl JobForm {
         }
     }
 
-    /// Puts the cursor in the title. Once the dialog it's in has opened: the
-    /// dialog takes focus as it opens.
+    /// Puts the cursor in the description, where a job starts. Once the
+    /// dialog it's in has opened: the dialog takes focus as it opens.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.title.update(cx, |title, cx| title.focus(window, cx));
+        self.description
+            .update(cx, |description, cx| description.focus(window, cx));
+    }
+
+    /// Fills the title and company from the description, where they're
+    /// empty or still hold what it gave them before.
+    fn read_description(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = JobAd::read(&self.description.read(cx).value());
+        for (field, before, now) in [
+            (&self.title, &self.read.role, &read.role),
+            (&self.company, &self.read.company, &read.company),
+        ] {
+            let value = field.read(cx).value().trim().to_owned();
+            if value.is_empty() || before.as_deref() == Some(value.as_str()) {
+                let now = now.clone().unwrap_or_default();
+                field.update(cx, |field, cx| field.set_value(now, window, cx));
+            }
+        }
+        self.read = read;
+    }
+
+    /// Whether the title or company still holds what the description gave
+    /// it, for the user to check.
+    fn shows_read(&self, cx: &App) -> bool {
+        [
+            (&self.title, &self.read.role),
+            (&self.company, &self.read.company),
+        ]
+        .into_iter()
+        .any(|(field, read)| {
+            read.as_deref()
+                .is_some_and(|read| field.read(cx).value().trim() == read)
+        })
     }
 
     /// Fills the fields, as the user would.
@@ -359,6 +417,57 @@ mod tests {
                 "Build the ingest pipeline in Rust.".to_owned(),
                 "wishlisted".to_owned(),
             ))
+        );
+    }
+
+    #[test]
+    fn a_pasted_description_fills_the_role_and_company_the_user_hasnt_typed() {
+        let mut app = TestAppContext::single();
+        let (database, _directory) = testing::open_empty(&mut app);
+        let (form, cx) = app.add_window_view({
+            let database = database.clone();
+            |window, cx| JobForm::new(database, window, cx)
+        });
+        form.update_in(cx, |form, window, cx| form.focus(window, cx));
+        let fields = |cx: &mut gpui_kit::VisualTestContext| {
+            form.read_with(cx, |form, cx| {
+                (
+                    form.title.read(cx).value().to_string(),
+                    form.company.read(cx).value().to_string(),
+                    form.shows_read(cx),
+                )
+            })
+        };
+
+        cx.simulate_input(
+            "Senior Rust Engineer at Cinder Labs
+
+We build the ingest pipeline.",
+        );
+        assert_eq!(
+            fields(cx),
+            ("Senior Rust Engineer".into(), "Cinder Labs".into(), true),
+            "the description is where the cursor starts"
+        );
+
+        let title = form.read_with(cx, |form, _| form.title.clone());
+        title.update_in(cx, |title, window, cx| {
+            title.set_value("Rust Engineer", window, cx)
+        });
+        form.update_in(cx, |form, window, cx| form.focus(window, cx));
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input("Ledgerline is a B2B invoicing platform.");
+        assert_eq!(
+            fields(cx),
+            ("Rust Engineer".into(), "Ledgerline".into(), true),
+            "a field the user typed in stays theirs; one still guessed follows"
+        );
+
+        cx.simulate_keystrokes("ctrl-a backspace");
+        assert_eq!(
+            fields(cx),
+            ("Rust Engineer".into(), String::new(), false),
+            "a guess the description no longer gives goes"
         );
     }
 
