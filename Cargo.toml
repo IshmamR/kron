@@ -2,6 +2,8 @@
 name = "kron"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/IshmamR/kron"
 
 [dependencies]
 # rustls's own, already built: checks the signature on ChatGPT's ID tokens.

@@ -1,0 +1,58 @@
+# On a version tag (v0.2.0): tests, then builds the Linux AppImage and puts
+# it on a draft release, to read over and publish. Kron's update check sees
+# a release once it's published.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    # The oldest Ubuntu GitHub still runs: the AppImage needs this glibc or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag matches Cargo.toml's version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml's version is $version." >&2
+            exit 1
+          fi
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev libvulkan-dev \
+            librsvg2-bin libfuse2
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Tools
+        run: |
+          cargo install --locked cargo-about --features cli
+          curl -fsSL -o appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+
+      - name: AppImage
+        run: APPIMAGETOOL="$PWD/appimagetool" packaging/linux/appimage.sh
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes \
+            --title "Kron ${GITHUB_REF_NAME#v}" \
+            target/appimage/Kron-*.AppImage target/appimage/THIRD-PARTY-LICENSES.html

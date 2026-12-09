@@ -45,6 +45,10 @@ Written in Rust with [GPUI](https://www.gpui.rs/) and laid out with
 - Your API key is kept in the OS keyring, never in the database.
 - Prompts and responses are never stored or logged; Kron records only tokens
   and cost per run.
+- On start, Kron asks GitHub whether a newer version is out (Settings →
+  Privacy turns it off).
+
+[PRIVACY.md](PRIVACY.md) lists everything Kron keeps and sends.
 
 ## Status
 
@@ -81,3 +85,9 @@ Data lives in the platform's data directory: `~/.local/share/kron` on Linux,
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how it's built, and
 [CLAUDE.md](CLAUDE.md) for code conventions.
+
+## Licence
+
+Kron is free software under the [GNU General Public License, version 3 or
+later](LICENSE). The libraries and fonts it's built with keep their own
+licences, listed with each release in `THIRD-PARTY-LICENSES.html`.

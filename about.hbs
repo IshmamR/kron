@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kron: third-party licences</title>
+<style>
+  body { font-family: sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #27322b; }
+  pre { white-space: pre-wrap; background: #f0f1e7; padding: 1rem; font-size: 0.85rem; }
+  li { margin: 0.2rem 0; }
+</style>
+</head>
+<body>
+<h1>Third-party licences</h1>
+<p>Kron is built with these libraries, under these licences. Its fonts, from
+typst-assets, are listed with that crate.</p>
+<ul>
+{{#each overview}}
+  <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}
+</ul>
+{{#each licenses}}
+<h2 id="{{id}}">{{name}}</h2>
+<p>Used by:</p>
+<ul>
+{{#each used_by}}
+  <li>{{crate.name}} {{crate.version}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

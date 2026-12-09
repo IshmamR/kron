@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kron
+Comment=A résumé for each job, every line traced to something you did
+Exec=kron
+Icon=io.github.ishmamr.Kron
+Terminal=false
+Categories=Office;
+Keywords=resume;résumé;cv;job;career;
+StartupWMClass=io.github.ishmamr.Kron
