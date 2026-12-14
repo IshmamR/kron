@@ -15,6 +15,7 @@ out=target/appimage
 appdir=$out/Kron.AppDir
 
 cargo build --release --locked
+mkdir -p "$out"
 cargo about generate --fail --output-file "$out/THIRD-PARTY-LICENSES.html" about.hbs
 
 rm -rf "$appdir"
