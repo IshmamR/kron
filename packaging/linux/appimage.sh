@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Kron as an AppImage, target/appimage/Kron-<version>-x86_64.AppImage,
 # from a release build, with the licences. Needs `appimagetool` on PATH or
-# APPIMAGETOOL set to it, `rsvg-convert`, and `cargo about` for the
+# APPIMAGETOOL set to it, `rsvg-convert`, `desktop-file-validate` (which
+# appimagetool runs), and `cargo about` for the
 # third-party licences. Build on the oldest distribution to support: the
 # AppImage runs on ones with the same glibc or newer.
 set -euo pipefail
