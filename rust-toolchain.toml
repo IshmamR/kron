@@ -1,0 +1,5 @@
+# The same Rust locally, in CI and in the factory, so a lint that only a newer
+# clippy knows fails everywhere at once.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
