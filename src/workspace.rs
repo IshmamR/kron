@@ -1280,6 +1280,30 @@ mod tests {
     }
 
     #[test]
+    fn not_now_closes_the_set_up_ai_notification_without_settings() {
+        use gpui_kit::test::TestWindowExt;
+
+        let mut app = TestAppContext::single();
+        let (workspace, _database, cx, _directory) = open_rooted(&mut app);
+        cx.update(|window, cx| {
+            window.push_notification(
+                parts::set_up_ai_notice("To write a résumé…", Purpose::GenerateResume),
+                cx,
+            )
+        });
+        assert_eq!(notification_count(cx), 1);
+        // The toast slides in on the wall clock, not the test executor's.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            // Not hover-only, so a keyboard or touch user can close it too.
+            window.click("not-now", cx);
+        });
+        assert_eq!(notification_count(cx), 0);
+        assert!(workspace.read_with(cx, |workspace, _| workspace.settings_page.is_none()));
+    }
+
+    #[test]
     fn a_provider_closes_the_set_up_ai_notification_for_what_it_does() {
         let mut app = TestAppContext::single();
         let (_workspace, database, cx, _directory) = open_rooted(&mut app);
