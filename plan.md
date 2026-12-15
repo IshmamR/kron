@@ -378,8 +378,8 @@ and offered, not installed.
   launcher and a placeholder icon.
 - [x] **Try the first release:** v0.1.0 published 2026-12-15, after its
   AppImage ran on Fedora 41 (glibc 2.40). The bundled libxkbcommon, from
-  Ubuntu 22.04, prints "unrecognized keysym" lines for newer Compose files;
-  typing works.
+  Ubuntu 22.04, prints "unrecognized keysym" lines for newer Compose files
+  (typing there is untested).
 - [ ] **macOS Developer ID signing and notarization** (needs an Apple
   Developer account) and **Windows code signing** (Azure Trusted Signing),
   added to the release workflow once the accounts exist.
