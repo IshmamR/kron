@@ -26,8 +26,9 @@ use model::settings::{DeviceSettings, SavedWindow, WindowState};
 use workspace::Workspace;
 
 const DEFAULT_WINDOW_SIZE: Size<Pixels> = size(px(1440.), px(900.));
-/// Same as Zed.
-const MIN_WINDOW_SIZE: Size<Pixels> = size(px(360.), px(240.));
+/// Our own layout minimum: the sidebar, expanded, beside the résumé page at
+/// its smallest zoom, and every page laid out without clipped text.
+const MIN_WINDOW_SIZE: Size<Pixels> = size(px(800.), px(600.));
 
 const TITLE: &str = "Kron";
 /// Names the window to the desktop, which finds its launcher and icon by it:

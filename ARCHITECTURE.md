@@ -213,6 +213,8 @@ GPUI through gpui-kit (gpui-component), light and dark themes.
   paper menus, Write again (with optional instructions) and Export PDF; the
   **inspector** (`workspace/inspector.rs`) shows the selected line in an
   editor, the facts it cites with their sources, and the unsupported claims.
+  In a window too narrow for both side by side, the inspector moves below
+  the pages; the pages never go narrower than their smallest zoom.
   The Application tab (`workspace/application_view.rs`) logs events
   (applied, interviews, offers) from which `model/application.rs` works out
   the stage and nudges.
