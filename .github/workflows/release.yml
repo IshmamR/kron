@@ -30,7 +30,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libfontconfig-dev libfreetype-dev libvulkan-dev \
-            librsvg2-bin libfuse2 desktop-file-utils
+            librsvg2-bin libfuse2 desktop-file-utils file
 
       - uses: dtolnay/rust-toolchain@stable
 
