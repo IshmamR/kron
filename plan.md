@@ -376,8 +376,10 @@ and offered, not installed.
   on Ubuntu 22.04 for its older glibc; bundles the X11 keyboard libraries,
   takes the rest from the system. App ID `io.github.ishmamr.Kron`, with a
   launcher and a placeholder icon.
-- [ ] **Try the first release:** push a tag, check the workflow, run the
-  AppImage on another distribution, then publish.
+- [x] **Try the first release:** v0.1.0 published 2026-12-15, after its
+  AppImage ran on Fedora 41 (glibc 2.40). The bundled libxkbcommon, from
+  Ubuntu 22.04, prints "unrecognized keysym" lines for newer Compose files;
+  typing works.
 - [ ] **macOS Developer ID signing and notarization** (needs an Apple
   Developer account) and **Windows code signing** (Azure Trusted Signing),
   added to the release workflow once the accounts exist.
