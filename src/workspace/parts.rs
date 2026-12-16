@@ -126,6 +126,22 @@ pub fn set_up_ai_notice(message: impl Into<SharedString>, purpose: Purpose) -> N
                     window.dispatch_action(Box::new(SetUpAi), cx);
                 }))
         })
+        // The kit's own close button shows only on hover, out of reach of
+        // the keyboard and touch.
+        .content(|_, _, cx| {
+            h_flex()
+                .mt_2()
+                .child(
+                    Button::new("not-now")
+                        .label("Not now")
+                        .outline()
+                        .small()
+                        .on_click(cx.listener(|notification, _, window, cx| {
+                            notification.dismiss(window, cx);
+                        })),
+                )
+                .into_any_element()
+        })
 }
 
 /// A band across the top of a page saying how to use it, with `close`, a
