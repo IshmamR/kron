@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tab::{Tab as KitTab, TabBar};
@@ -61,6 +61,13 @@ const PAGE_GAP: f32 = 24.;
 const INSPECTOR_WIDTH: Pixels = px(340.);
 const INSPECTOR_MIN_WIDTH: Pixels = px(280.);
 const INSPECTOR_MAX_WIDTH: Pixels = px(560.);
+/// Our own layout threshold: narrower than the page at its smallest zoom
+/// with its margins plus the narrowest inspector (320 + 48 + 280), the
+/// inspector goes below the page instead.
+const SIDE_BY_SIDE_MIN_WIDTH: Pixels = px(648.);
+const STACKED_INSPECTOR_HEIGHT: Pixels = px(160.);
+const STACKED_INSPECTOR_MIN_HEIGHT: Pixels = px(100.);
+const STACKED_INSPECTOR_MAX_HEIGHT: Pixels = px(480.);
 const INSTRUCTIONS_FORM_WIDTH: f32 = 520.;
 /// Keep this much room around a line scrolled into view.
 const SCROLL_MARGIN: f32 = 48.;
@@ -158,6 +165,11 @@ pub struct JobView {
     scroll_handle: ScrollHandle,
     /// The inspector's width.
     layout: Entity<ResizableState>,
+    /// The inspector's height, below the pages in a narrow window.
+    stacked_layout: Entity<ResizableState>,
+    /// The résumé tab was too narrow, when last drawn, for the inspector
+    /// beside the pages.
+    narrow: Rc<Cell<bool>>,
     /// The pages' width as a share of `PAGE_WIDTH`.
     zoom: f32,
     /// A touchpad's Ctrl+scroll not yet a whole zoom step.
@@ -341,6 +353,8 @@ impl JobView {
             focus_handle: cx.focus_handle(),
             scroll_handle: ScrollHandle::new(),
             layout: cx.new(|_| ResizableState::default()),
+            stacked_layout: cx.new(|_| ResizableState::default()),
+            narrow: Rc::default(),
             zoom: 1.,
             wheel_zoom: 0.,
             drag: None,
@@ -1354,48 +1368,75 @@ impl JobView {
             .versions
             .as_ref()
             .and_then(|versions| versions.sent.as_ref());
-        h_resizable("job-view")
-            .with_state(&self.layout)
+        let pages = v_flex()
+            .size_full()
+            .when_some(sent_notice(sent, self.showing_sent, cx), |this, notice| {
+                this.child(notice)
+            })
+            .when(showing_current, |this| {
+                this.when_some(
+                    shown.and_then(|resume| self.outdated_notice(resume, cx)),
+                    |this, notice| this.child(notice),
+                )
+                .when(self.explain_lines && shown.is_some(), |this| {
+                    this.child(self.lines_notice(cx))
+                })
+            })
+            .child(self.render_resume(
+                shown.map(Rc::as_ref),
+                render,
+                version.map(|version| page_menus(version, !showing_current, cx)),
+                cx,
+            ));
+        let inspector = shown
+            .zip(self.inspection.as_ref())
+            .map(|(resume, inspection)| {
+                Inspector::new(
+                    self.database.clone(),
+                    resume.clone(),
+                    inspection.clone(),
+                    showing_current.then(|| self.line_editor.clone()),
+                )
+            });
+        let panels = if self.narrow.get() {
+            v_resizable("job-view-stacked")
+                .with_state(&self.stacked_layout)
+                .child(resizable_panel().child(pages))
+                .child(
+                    resizable_panel()
+                        .size(STACKED_INSPECTOR_HEIGHT)
+                        .size_range(STACKED_INSPECTOR_MIN_HEIGHT..STACKED_INSPECTOR_MAX_HEIGHT)
+                        .children(inspector),
+                )
+        } else {
+            h_resizable("job-view")
+                .with_state(&self.layout)
+                .child(resizable_panel().child(pages))
+                .child(
+                    resizable_panel()
+                        .size(INSPECTOR_WIDTH)
+                        .size_range(INSPECTOR_MIN_WIDTH..INSPECTOR_MAX_WIDTH)
+                        .children(inspector),
+                )
+        };
+        let narrow = self.narrow.clone();
+        let view = cx.entity_id();
+        div()
+            .relative()
+            .size_full()
+            .child(panels)
             .child(
-                resizable_panel().child(
-                    v_flex()
-                        .size_full()
-                        .when_some(sent_notice(sent, self.showing_sent, cx), |this, notice| {
-                            this.child(notice)
-                        })
-                        .when(showing_current, |this| {
-                            this.when_some(
-                                shown.and_then(|resume| self.outdated_notice(resume, cx)),
-                                |this, notice| this.child(notice),
-                            )
-                            .when(self.explain_lines && shown.is_some(), |this| {
-                                this.child(self.lines_notice(cx))
-                            })
-                        })
-                        .child(self.render_resume(
-                            shown.map(Rc::as_ref),
-                            render,
-                            version.map(|version| page_menus(version, !showing_current, cx)),
-                            cx,
-                        )),
-                ),
-            )
-            .child(
-                resizable_panel()
-                    .size(INSPECTOR_WIDTH)
-                    .size_range(INSPECTOR_MIN_WIDTH..INSPECTOR_MAX_WIDTH)
-                    .children(
-                        shown
-                            .zip(self.inspection.as_ref())
-                            .map(|(resume, inspection)| {
-                                Inspector::new(
-                                    self.database.clone(),
-                                    resume.clone(),
-                                    inspection.clone(),
-                                    showing_current.then(|| self.line_editor.clone()),
-                                )
-                            }),
-                    ),
+                canvas(
+                    move |bounds, _, cx| {
+                        let is_narrow = bounds.size.width < SIDE_BY_SIDE_MIN_WIDTH;
+                        if narrow.replace(is_narrow) != is_narrow {
+                            cx.notify(view);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
             )
             .into_any_element()
     }
@@ -1506,6 +1547,7 @@ impl JobView {
             .child(
                 div()
                     .id("resume-scroll")
+                    .test_support()
                     .size_full()
                     .track_scroll(&self.scroll_handle)
                     .overflow_y_scroll()
@@ -2121,7 +2163,14 @@ fn sent_notice(
                     .small()
                     .text_color(theme.muted_foreground),
             )
-            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                div()
+                    .id("sent-text")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .child(text),
+            )
             .child(
                 Button::new("toggle-sent")
                     .label(label)
@@ -3097,6 +3146,39 @@ mod tests {
             };
             assert_eq!(up.top(), down.top(), "at {width}px the arrows split");
         }
+    }
+
+    /// Issue #4: in the smallest window the inspector kept its width and
+    /// squeezed the page out of view, and the banner wrapped a letter a line.
+    #[test]
+    fn the_page_keeps_its_smallest_width_in_the_smallest_window() {
+        use gpui_kit::test::TestWindowExt;
+
+        let mut app = TestAppContext::single();
+        let view = open(&mut app, "Ledgerly");
+        // Beside the sidebar, expanded: the kit's 255px.
+        let width = crate::MIN_WINDOW_SIZE.width - px(255.);
+        view.cx
+            .simulate_resize(gpui_kit::size(width, crate::MIN_WINDOW_SIZE.height));
+        view.cx.run_until_parked();
+        view.cx.update(|window, cx| {
+            window.render_frame(cx);
+            let pages = window.find("resume-scroll").bounds();
+            let inspector = window.find("inspector").bounds();
+            let banner = window.find("sent-text").bounds();
+            assert!(
+                pages.size.width >= PAGE_WIDTH * ZOOMS[0] && pages.size.height >= px(120.),
+                "the page is squeezed to {pages:?}"
+            );
+            assert!(
+                !pages.intersects(&inspector),
+                "the inspector {inspector:?} covers the page {pages:?}"
+            );
+            assert!(
+                banner.size.width >= px(160.),
+                "the banner wraps a word or less a line: {banner:?}"
+            );
+        });
     }
 
     /// Ledgerly's line citing the latency fact, selected.

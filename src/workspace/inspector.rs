@@ -89,6 +89,8 @@ impl RenderOnce for Inspector {
 
         let theme = cx.theme();
         v_flex()
+            .id("inspector")
+            .test_support()
             .size_full()
             .bg(theme.popover)
             .border_l_1()
