@@ -63,6 +63,11 @@ const SIDEBAR_WIDTH: Rems = Rems(12.75);
 /// How long the window has to stay put before where it is gets saved, so a
 /// drag saves once, not on every step.
 const WINDOW_SAVE_DELAY: Duration = Duration::from_millis(500);
+/// How often to check for writes another process made, like a `kron`
+/// command's, besides when the window is focused: the longest a user looking
+/// at Kron waits to see one. A check is a `PRAGMA data_version` per database, so it costs nothing
+/// a user would notice.
+const OTHER_WRITES_CHECK: Duration = Duration::from_secs(3);
 /// Wide enough for a description's lines to read as they were written.
 const JOB_FORM_WIDTH: f32 = 640.;
 
@@ -135,6 +140,8 @@ pub struct Workspace {
     saving_window: Task<()>,
     /// Asks whether a newer release is out, once on start.
     _update_check: Task<()>,
+    /// Checks for other processes' writes every `OTHER_WRITES_CHECK`.
+    _other_writes_check: Task<()>,
     /// The window's bounds when it was last neither maximized nor full
     /// screen: what it restores to.
     windowed_bounds: Bounds<Pixels>,
@@ -287,6 +294,13 @@ impl Workspace {
                     }
                 },
             ),
+            // A user coming back from a terminal where they ran `kron` sees
+            // what it wrote at once.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.database.read(cx).check_for_other_writes();
+                }
+            }),
             cx.observe_window_bounds(window, |this, window, cx| this.save_window_soon(window, cx)),
             cx.subscribe_in(
                 &resume_grid,
@@ -359,6 +373,17 @@ impl Workspace {
             saved_page: device.last_page,
             saving_window: Task::ready(()),
             _update_check: Task::ready(()),
+            _other_writes_check: cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(OTHER_WRITES_CHECK).await;
+                    let checked = this.update(cx, |this, cx| {
+                        this.database.read(cx).check_for_other_writes()
+                    });
+                    if checked.is_err() {
+                        break;
+                    }
+                }
+            }),
             // Always opened windowed, then maximized once mapped.
             windowed_bounds: window.bounds(),
             resume_grid,
@@ -965,10 +990,11 @@ fn apply_settings(stored: settings::Settings, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
     use gpui_kit::{TestAppContext, VisualTestContext};
 
     use super::*;
-    use crate::database::{Error, TemporaryDirectory, Write};
+    use crate::database::{Error, Store, TemporaryDirectory, Write};
     use crate::model::commands;
     use crate::model::extraction::{Extraction, FoundEntry, FoundFact};
     use crate::model::{EntryKind, FactKind};
@@ -1039,6 +1065,54 @@ mod tests {
         assert_eq!(open.read(|workspace, _| workspace.needs_review), 1);
         keys(&mut open, "ctrl-y");
         assert_eq!(open.read(|workspace, _| workspace.needs_review), 0);
+    }
+
+    #[test]
+    fn a_job_another_process_adds_shows_once_the_window_is_focused_and_is_not_undone() {
+        let mut app = TestAppContext::single();
+        let mut open = open(&mut app);
+        let Some(directory) = &open._directory else {
+            panic!("the test opened its own directory");
+        };
+        let other = match Store::open(directory.path(), None) {
+            Ok(other) => other,
+            Err(error) => panic!("couldn't open a second store: {error}"),
+        };
+        let jobs = |open: &mut Open| {
+            open.read(|workspace, cx| workspace.resume_grid.read(cx).visible_jobs(Utc::now()))
+        };
+        let before = jobs(&mut open);
+        // Something of the app's own to undo, so an undo has a target.
+        let fact = FactId(open.id("SELECT id FROM facts WHERE review IS NOT NULL"));
+        open.run(move |write| commands::confirm_fact(write, fact));
+        let new_job = commands::NewJob {
+            title: "Platform engineer",
+            company: "Elsewhere",
+            url: None,
+            description: "Added by a kron command.",
+        };
+        let job = match other.run(move |write| commands::add_job(write, &new_job)) {
+            Ok(job) => job,
+            Err(error) => panic!("couldn't add the job: {error}"),
+        };
+        assert_eq!(jobs(&mut open), before, "not heard until checked");
+
+        open.cx.deactivate_window();
+        open.cx.update(|window, _| window.activate_window());
+        testing::settle(open.cx, &open.database);
+        assert!(jobs(&mut open).contains(&job));
+
+        open.cx.simulate_keystrokes("ctrl-z");
+        testing::settle(open.cx, &open.database);
+        assert!(
+            jobs(&mut open).contains(&job),
+            "undo leaves the other write"
+        );
+        assert_eq!(
+            open.read(|workspace, _| workspace.needs_review),
+            0,
+            "the history from before the other write is gone"
+        );
     }
 
     #[test]

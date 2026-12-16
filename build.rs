@@ -27,10 +27,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         writeln!(code, "    {:?},", table.name)?;
     }
     writeln!(code, "];\n")?;
+    let device_tables = tables(&migrated(&device)?)?;
+    writeln!(code, "/// Every device.sqlite table.")?;
+    writeln!(code, "pub const DEVICE_TABLES: &[&str] = &[")?;
+    for table in &device_tables {
+        writeln!(code, "    {:?},", table.name)?;
+    }
+    writeln!(code, "];\n")?;
     for table in &kron_tables {
         write_table(&mut code, table, false)?;
     }
-    for table in &tables(&migrated(&device)?)? {
+    for table in &device_tables {
         write_table(&mut code, table, true)?;
     }
     fs::write(Path::new(&env::var("OUT_DIR")?).join("schema.rs"), code)?;

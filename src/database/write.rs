@@ -29,6 +29,8 @@ pub struct Writer {
     /// What the last commands replaced, newest last, and the undos undone.
     undos: History,
     redos: History,
+    /// `data_versions` when last checked, to tell another process's commits.
+    data_versions: [i64; 2],
 }
 
 impl Writer {
@@ -41,6 +43,7 @@ impl Writer {
         kron.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         device.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         let clock = Clock::recover(&kron, &device)?;
+        let data_versions = data_versions(&kron, &device)?;
         Ok(Self {
             kron,
             device,
@@ -48,6 +51,7 @@ impl Writer {
             files,
             undos: History::new(),
             redos: History::new(),
+            data_versions,
         })
     }
 
@@ -115,6 +119,23 @@ impl Writer {
             self.undos.push(undo);
         }
         Ok(Some(ran.changes))
+    }
+
+    /// Whether another connection, like a `kron` command's, committed to
+    /// either database since the last check: then every table changed, as
+    /// far as views know. The history is cleared, as SQLite doesn't say
+    /// which rows changed, and an undo could write back over them.
+    pub fn check_for_other_writes(&mut self) -> Result<Vec<Change>, Error> {
+        let versions = data_versions(&self.kron, &self.device)?;
+        if versions == self.data_versions {
+            return Ok(Vec::new());
+        }
+        self.data_versions = versions;
+        self.undos.clear();
+        self.redos.clear();
+        Ok(whole_tables(super::schema::TABLES)
+            .chain(whole_tables(super::schema::DEVICE_TABLES))
+            .collect())
     }
 
     /// `execute`, without touching the history.
@@ -403,14 +424,7 @@ impl Write<'_> {
     }
 
     fn touch_every_table(&mut self) {
-        // An empty key matches no row: views that show any of a table hear
-        // of it through `Changed::touches`.
-        self.changes
-            .extend(super::schema::TABLES.iter().map(|&table| Change {
-                table,
-                key: Box::default(),
-                field: None,
-            }));
+        self.changes.extend(whole_tables(super::schema::TABLES));
     }
 
     /// Prepares a read inside the command's transaction, so it sees what the
@@ -599,6 +613,24 @@ impl Clock {
         self.last = (now << 16).max(self.last + 1);
         self.last
     }
+}
+
+/// A change to every row of each of `tables`: an empty key, which no row has.
+fn whole_tables(tables: &'static [&'static str]) -> impl Iterator<Item = Change> {
+    tables.iter().map(|&table| Change {
+        table,
+        key: Box::default(),
+        field: None,
+    })
+}
+
+/// Each database's `PRAGMA data_version`, which moves when another
+/// connection commits to it, and never for this one's own commits.
+fn data_versions(kron: &Connection, device: &Connection) -> Result<[i64; 2], Error> {
+    let version = |connection: &Connection| {
+        connection.pragma_query_value(None, "data_version", |row| row.get(0))
+    };
+    Ok([version(kron)?, version(device)?])
 }
 
 /// The key's values joined, as `outbox.row_key` holds them: blobs (IDs,
