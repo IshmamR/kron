@@ -1116,6 +1116,38 @@ mod tests {
     }
 
     #[test]
+    fn a_job_another_process_adds_shows_after_a_timer_check_without_focus() {
+        let mut app = TestAppContext::single();
+        let mut open = open(&mut app);
+        let Some(directory) = &open._directory else {
+            panic!("the test opened its own directory");
+        };
+        let other = match Store::open(directory.path(), None) {
+            Ok(other) => other,
+            Err(error) => panic!("couldn't open a second store: {error}"),
+        };
+        let new_job = commands::NewJob {
+            title: "Platform engineer",
+            company: "Elsewhere",
+            url: None,
+            description: "Added by a kron command.",
+        };
+        let job = match other.run(move |write| commands::add_job(write, &new_job)) {
+            Ok(job) => job,
+            Err(error) => panic!("couldn't add the job: {error}"),
+        };
+        let jobs = |open: &mut Open| {
+            open.read(|workspace, cx| workspace.resume_grid.read(cx).visible_jobs(Utc::now()))
+        };
+        testing::settle(open.cx, &open.database);
+        assert!(!jobs(&mut open).contains(&job), "not heard until checked");
+
+        open.cx.executor().advance_clock(OTHER_WRITES_CHECK);
+        testing::settle(open.cx, &open.database);
+        assert!(jobs(&mut open).contains(&job));
+    }
+
+    #[test]
     fn show_fact_opens_the_facts_page_on_it() {
         let mut app = TestAppContext::single();
         let mut open = open(&mut app);

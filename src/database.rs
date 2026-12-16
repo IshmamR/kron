@@ -14,6 +14,7 @@ use uuid::Uuid;
 use schema::{Key, Table};
 
 pub use store::Store;
+use write::Replayed;
 pub use write::{Write, Writer};
 
 /// DB names
@@ -131,12 +132,13 @@ impl Database {
     }
 
     /// Undoes the last command that changed anything, after those queued.
-    /// Resolves to whether there was one.
+    /// Resolves to whether it undid one: not if another process wrote first,
+    /// which clears the history.
     pub fn undo(&self, cx: &App) -> Task<Result<bool, Error>> {
         self.history(cx, Writer::undo)
     }
 
-    /// Does again what the last undo undid. Resolves to whether there was one.
+    /// Does again what the last undo undid. Resolves as `undo` does.
     pub fn redo(&self, cx: &App) -> Task<Result<bool, Error>> {
         self.history(cx, Writer::redo)
     }
@@ -144,14 +146,9 @@ impl Database {
     fn history(
         &self,
         cx: &App,
-        step: fn(&mut Writer) -> Result<Option<Vec<Change>>, Error>,
+        step: fn(&mut Writer) -> Result<Replayed, Error>,
     ) -> Task<Result<bool, Error>> {
-        let outcome = self.store.submit(move |writer| {
-            Ok(match step(writer)? {
-                Some(changes) => (true, changes),
-                None => (false, Vec::new()),
-            })
-        });
+        let outcome = self.store.submit(step);
         cx.background_spawn(async move { outcome.await.unwrap_or(Err(Error::WriterStopped)) })
     }
 
@@ -381,7 +378,8 @@ mod tests {
 
     use super::*;
     use schema::{
-        DEVICE_MIGRATIONS, DeviceSettings, Documents, Facts, Jobs, KRON_MIGRATIONS, documents, jobs,
+        DEVICE_MIGRATIONS, DeviceSettings, Documents, Facts, Jobs, KRON_MIGRATIONS,
+        device_settings, documents, jobs,
     };
     use store::{Opened, WriterThread};
 
@@ -635,11 +633,54 @@ mod tests {
             database.flush();
         });
         check(app);
-        let heard = heard.borrow();
-        assert_eq!(heard.len(), 2);
-        assert!(heard[1].touches(Jobs));
-        assert!(heard[1].touches_row(Jobs, job));
-        assert!(heard[1].touches(DeviceSettings));
+        assert_eq!(heard.borrow().len(), 2);
+        assert!(heard.borrow()[1].touches(Jobs));
+        assert!(heard.borrow()[1].touches_row(Jobs, job));
+        assert!(heard.borrow()[1].touches(DeviceSettings));
+
+        // device.sqlite has a data_version of its own.
+        other.read_with(app, |database, _| {
+            database.queue(|write| write.set(device_settings::SIDEBAR_COLLAPSED, 1, &true));
+            database.flush();
+        });
+        check(app);
+        assert_eq!(heard.borrow().len(), 3, "a write to device.sqlite only");
+        assert!(heard.borrow()[2].touches(DeviceSettings));
+    }
+
+    #[test]
+    fn undo_and_redo_leave_a_row_another_store_changed_since() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let app = Store::open(&directory.0, None)?;
+        let other = Store::open(&directory.0, None)?;
+        let job = Uuid::now_v7();
+        let set_title = |store: &Store, title: &'static str| {
+            store.run(move |write| write.set(jobs::TITLE, job, &title))
+        };
+        let replay = |step: fn(&mut Writer) -> Result<Replayed, Error>| {
+            block_on(app.submit(step)).unwrap_or(Err(Error::WriterStopped))
+        };
+        let title = || -> Result<String, Error> {
+            Ok(app.connection().query_row(
+                "SELECT title FROM jobs WHERE id = ?1",
+                [job],
+                |row| row.get(0),
+            )?)
+        };
+        app.run(move |write| add_job(write, job))?;
+
+        set_title(&app, "Mine")?;
+        set_title(&other, "Theirs")?;
+        // No check ran in between: the undo itself notices.
+        assert!(!replay(Writer::undo)?);
+        assert_eq!(title()?, "Theirs");
+
+        set_title(&app, "Mine again")?;
+        assert!(replay(Writer::undo)?);
+        set_title(&other, "Theirs again")?;
+        assert!(!replay(Writer::redo)?);
+        assert_eq!(title()?, "Theirs again");
+        Ok(())
     }
 
     // rusqlite gives every connection a 5 s busy timeout, which is what lets

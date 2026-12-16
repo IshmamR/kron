@@ -166,9 +166,10 @@ SQLite is the source of truth, and each view loads what it shows.
   `Changed` with the tables and rows written; each view re-runs its query if
   that touches what it shows. Render never queries. Another process's
   writes, like a `kron` command's, are noticed through `PRAGMA data_version`
-  on the writer's connections, checked when the window is focused and every
-  3 s: SQLite doesn't say which rows changed, so `Changed` names every table,
-  and the undo history is cleared rather than written back over them.
+  on the writer's connections, checked when the window is focused, every
+  3 s, and inside each undo's or redo's transaction: SQLite doesn't say which
+  rows changed, so `Changed` names every table, and the undo history is
+  cleared rather than written back over them.
 - **Undo and redo** (`database/write/history.rs`) are two rings of the last
   100 commands, in memory: undo writes the old values back as a new command.
   Settings and device data aren't undone.
