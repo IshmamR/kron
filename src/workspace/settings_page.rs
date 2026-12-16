@@ -7,7 +7,7 @@ use gpui_kit::component::setting::{
     SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{ActiveTheme, IconName, h_flex};
+use gpui_kit::component::{ActiveTheme, IconName, Sizable, h_flex};
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyBinding, Rems,
     SharedString, StyleRefinement, Subscription, Window, div, prelude::*,
@@ -16,6 +16,7 @@ use gpui_kit::{
 use super::LeaveSettings;
 use super::ai_settings::AiSettings;
 use super::palette_picker::palette_picker;
+use super::parts::CONTROL;
 use super::stand_in_name::StandInName;
 use crate::appearance::{Appearance, Motion, Palette, TextSize};
 use crate::database::schema::{DeviceSettings as DeviceSettingsTable, Settings as SettingsTable};
@@ -43,6 +44,9 @@ pub struct SettingsPage {
     /// on `start` instead.
     generation: usize,
     start: SettingsSection,
+    /// Whether the AI page shows a model picker for each task, not just the
+    /// default.
+    show_advanced: bool,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -132,6 +136,7 @@ impl SettingsPage {
             text_size,
             generation: 0,
             start,
+            show_advanced: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -248,7 +253,7 @@ impl SettingsPage {
 
     /// The providers set up, each with its own key, the model each task
     /// runs on, and the name sent in place of the user's.
-    fn ai_page(&self, cx: &App) -> SettingPage {
+    fn ai_page(&self, cx: &mut Context<Self>) -> SettingPage {
         let ai_settings = self.ai_settings.clone();
         // A row like the others, with nothing on its right: the buttons to
         // add go under the list.
@@ -300,6 +305,47 @@ impl SettingsPage {
             .description(description)
             .keywords(["model"])
         };
+        let show_advanced = self.show_advanced;
+        let advanced = {
+            let page = cx.entity();
+            SettingItem::new(
+                "Advanced",
+                SettingField::render(move |_, _, _| {
+                    let page = page.clone();
+                    Button::new("show-advanced")
+                        .label(if show_advanced { "Hide" } else { "Show" })
+                        .icon(if show_advanced {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .outline()
+                        .with_size(CONTROL)
+                        .on_click(move |_, _, cx| {
+                            page.update(cx, |page, cx| {
+                                page.show_advanced = !page.show_advanced;
+                                cx.notify();
+                            })
+                        })
+                }),
+            )
+            .description("A model of its own for finding facts and for writing résumés.")
+            .keywords(["model"])
+        };
+        let task_pickers = show_advanced.then(|| {
+            [
+                picker(
+                    1,
+                    "Finding facts",
+                    "Copies the facts out of your documents. A fast, cheap model does it well.",
+                ),
+                picker(
+                    2,
+                    "Writing résumés",
+                    "Picks and words the facts for a job, then checks each reworded line.",
+                ),
+            ]
+        });
         SettingPage::new("AI")
             .icon(gpui_kit::assets::IconName::Sparkles)
             .resettable(false)
@@ -319,16 +365,8 @@ impl SettingsPage {
                         "Default",
                         "Used for everything without a model of its own.",
                     ))
-                    .item(picker(
-                        1,
-                        "Finding facts",
-                        "Copies the facts out of your documents. A fast, cheap model does it well.",
-                    ))
-                    .item(picker(
-                        2,
-                        "Writing résumés",
-                        "Picks and words the facts for a job, then checks each reworded line.",
-                    )),
+                    .item(advanced)
+                    .items(task_pickers.into_iter().flatten()),
             )
     }
 
@@ -485,6 +523,28 @@ mod tests {
                 "the stand-in name is under Privacy"
             );
         });
+    }
+
+    #[test]
+    fn the_per_task_model_pickers_are_hidden_until_advanced_is_opened() {
+        let mut app = TestAppContext::single();
+        let (database, _directory) = testing::open_sample(&mut app);
+        let (_, cx) = app.add_window_view(|window, cx| {
+            SettingsPage::new(database, SettingsSection::Ai, window, cx)
+        });
+        cx.run_until_parked();
+        let task_pickers =
+            |window: &Window| [1_usize, 2].map(|index| window.try_find(("model", index)).is_some());
+        cx.update(|window, cx| {
+            assert!(
+                window.find(("model", 0_usize)).visible(),
+                "the default is shown"
+            );
+            assert_eq!(task_pickers(window), [false, false]);
+            window.click("show-advanced", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| assert_eq!(task_pickers(window), [true, true]));
     }
 
     #[test]

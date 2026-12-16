@@ -191,7 +191,7 @@ requests that never reached OpenAI are now retried.
   ones join a waitlist. Ask OpenAI before selling credits.
 - [ ] **The setup screen order:** Start free, then Continue with ChatGPT, then
   the user's own key (Advanced), then AI on this computer (Advanced).
-- [ ] **Hide the per-task model pickers** under Advanced until a second service
+- [x] **Hide the per-task model pickers** under Advanced until a second service
   is added.
 - [ ] **Say what paid for a run:** "used your free credits" or "used your
   ChatGPT plan", next to the cost from phase 1.
