@@ -7,6 +7,16 @@ on:
   push:
     branches: [master]
 
+# A new push to a pull request cancels its run still going.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # No debug info: smaller builds and cache, faster links. CI never debugs.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
 jobs:
   gate:
     runs-on: ubuntu-22.04
@@ -23,7 +33,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # Only master saves the cache: a pull request can read master's but not
+      # another pull request's, and each is about 2 GB of the repo's 10 GB.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
