@@ -339,7 +339,8 @@ pub enum Error {
     NoKey,
     Keyring(keyring::Error),
     Unsupported(String),
-    Provider(ProviderError),
+    /// Boxed: rig's error is large, and every `Result<_, Error>` would carry its size.
+    Provider(Box<ProviderError>),
     /// An OpenAI-compatible server, by name, didn't answer.
     Unreachable(String),
     TimedOut,
@@ -374,32 +375,34 @@ impl fmt::Display for Error {
                 )
             }
             Self::Unsupported(vendor) => write!(formatter, "{vendor} isn't supported yet."),
-            Self::Provider(ProviderError::InvalidAuthentication(_)) => {
-                write!(formatter, "The API key was refused. Check it in Settings.")
-            }
-            Self::Provider(ProviderError::ProviderResponse(response)) => {
-                match response.status.map(|status| status.as_u16()) {
-                    Some(402) => write!(formatter, "The account's balance has run out."),
-                    Some(429) => write!(formatter, "Too many requests. Try again in a minute."),
-                    Some(status) if status >= 500 => {
-                        write!(
-                            formatter,
-                            "The AI service had a problem ({status}). Try again later."
-                        )
-                    }
-                    Some(status) => {
-                        write!(formatter, "The AI service refused the request ({status}).")
-                    }
-                    None => write!(formatter, "The AI service refused the request."),
+            Self::Provider(error) => match error.as_ref() {
+                ProviderError::InvalidAuthentication(_) => {
+                    write!(formatter, "The API key was refused. Check it in Settings.")
                 }
-            }
-            Self::Provider(ProviderError::Http(_)) => {
-                write!(
-                    formatter,
-                    "Couldn't reach the AI service. Check your connection."
-                )
-            }
-            Self::Provider(error) => write!(formatter, "The call failed: {:?}.", error.kind()),
+                ProviderError::ProviderResponse(response) => {
+                    match response.status.map(|status| status.as_u16()) {
+                        Some(402) => write!(formatter, "The account's balance has run out."),
+                        Some(429) => write!(formatter, "Too many requests. Try again in a minute."),
+                        Some(status) if status >= 500 => {
+                            write!(
+                                formatter,
+                                "The AI service had a problem ({status}). Try again later."
+                            )
+                        }
+                        Some(status) => {
+                            write!(formatter, "The AI service refused the request ({status}).")
+                        }
+                        None => write!(formatter, "The AI service refused the request."),
+                    }
+                }
+                ProviderError::Http(_) => {
+                    write!(
+                        formatter,
+                        "Couldn't reach the AI service. Check your connection."
+                    )
+                }
+                error => write!(formatter, "The call failed: {:?}.", error.kind()),
+            },
             Self::Unreachable(name) => {
                 write!(formatter, "Couldn't reach {name}. Check that it's running.")
             }
@@ -855,7 +858,7 @@ pub fn served_models(
                 )
                 .await
                 .map_err(|_| Error::TimedOut)?
-                .map_err(Error::Provider)?;
+                .map_err(|error| Error::Provider(Box::new(error)))?;
                 let mut models: Vec<String> =
                     listed.data.into_iter().map(|model| model.id).collect();
                 models.sort();
@@ -889,13 +892,13 @@ pub async fn call(
     let response = tokio::time::timeout(TIMEOUT, retried(|| model.call(request.clone())))
         .await
         .map_err(|_| Error::TimedOut)?
-        .map_err(|error| match error {
+        .map_err(|error| match error.as_ref() {
             // A server on the user's machine that isn't running, more
             // likely than their connection being down.
             ProviderError::Http(_) if provider.is_compatible() => {
                 Error::Unreachable(provider.name.clone())
             }
-            error => Error::Provider(error),
+            _ => Error::Provider(error),
         })?;
     let catalog_price = || {
         // A compatible server's models aren't the catalog's, whatever
@@ -945,7 +948,7 @@ async fn call_chatgpt(
         .await
         .map_err(|_| Error::TimedOut)?
         .map_err(|error| {
-            let code = match &error {
+            let code = match error.as_ref() {
                 ProviderError::ProviderResponse(response)
                 | ProviderError::InvalidAuthentication(response) => {
                     chatgpt::error_code(response.body.as_bytes())
@@ -965,7 +968,7 @@ async fn call_chatgpt(
 
 /// Runs `attempt`, again after a pause when it never reached the provider. A
 /// call that reached it isn't resent: it may have been answered, and paid for.
-async fn retried<T, F>(attempt: impl Fn() -> F) -> Result<T, ProviderError>
+async fn retried<T, F>(attempt: impl Fn() -> F) -> Result<T, Box<ProviderError>>
 where
     F: Future<Output = Result<T, ProviderError>>,
 {
@@ -977,9 +980,9 @@ where
                     eprintln!("llm: a call never reached the provider; trying again");
                     tokio::time::sleep(*delay).await;
                 }
-                None => return Err(error),
+                None => return Err(Box::new(error)),
             },
-            result => return result,
+            result => return result.map_err(Box::new),
         }
     }
 }
