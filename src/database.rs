@@ -1,19 +1,20 @@
 pub mod schema;
+mod store;
 mod write;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::thread::JoinHandle;
+use std::time::Duration;
 
 use futures::StreamExt;
-use futures::channel::{mpsc as async_mpsc, oneshot};
+use futures::channel::mpsc as async_mpsc;
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Subscription, Task};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use uuid::Uuid;
 
-use schema::{DEVICE_MIGRATIONS, KRON_MIGRATIONS, Key, Table};
+use schema::{Key, Table};
 
+pub use store::Store;
 pub use write::{Write, Writer};
 
 /// DB names
@@ -29,12 +30,14 @@ const EXAMPLE_DIRECTORY: &str = "example";
 const DATA_DIRECTORY: &str = "kron";
 #[cfg(debug_assertions)]
 const DATA_DIRECTORY: &str = "kron-dev";
+/// How long a connection waits for a lock another one holds, maybe in
+/// another process, before failing with "database is locked".
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Opens the databases in the data directory, migrating them, and starts the
 /// writer thread.
 pub fn open(cx: &mut App) -> Result<Entity<Database>, Error> {
-    let opened = Opened::open(&data_directory()?)?;
-    Ok(cx.new(|cx| Database::new(opened, cx)))
+    Database::open(&data_directory()?, cx)
 }
 
 /// Opens databases for the example, empty, in `directory`
@@ -46,29 +49,21 @@ pub fn open_example(directory: PathBuf, cx: &mut App) -> Result<Entity<Database>
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(Error::Directory(directory, error)),
     }
-    let opened = Opened::open(&directory)?;
-    Ok(cx.new(|cx| Database::new(opened, cx)))
+    Database::open(&directory, cx)
 }
 
 /// `open` in a directory of the test's own.
 #[cfg(test)]
 pub fn open_in(directory: &TemporaryDirectory, cx: &mut App) -> Result<Entity<Database>, Error> {
-    let opened = Opened::open(&directory.0)?;
-    Ok(cx.new(|cx| Database::new(opened, cx)))
+    Database::open(&directory.0, cx)
 }
 
-/// The connections, and the only state shared between views. It knows
-/// nothing about résumés: the domain modules own their tables and write them
-/// through commands, and each view runs its own queries on `connection`.
+/// The only state shared between views: the `Store`, read on the main
+/// thread, telling views what each command changed. It knows nothing about
+/// résumés: the domain modules own their tables and write them through
+/// commands, and each view runs its own queries on `connection`.
 pub struct Database {
-    /// Read-only, on the main thread: queries take well under a ms.
-    reader: Connection,
-    /// device.sqlite, read-only too.
-    device_reader: Connection,
-    device_id: Uuid,
-    /// Where both databases and the files are.
-    directory: PathBuf,
-    writer: WriterThread,
+    store: Store,
     _changes: Task<()>,
     _quit: Subscription,
 }
@@ -76,15 +71,19 @@ pub struct Database {
 impl EventEmitter<Changed> for Database {}
 
 impl Database {
-    fn new(opened: Opened, cx: &mut Context<Self>) -> Self {
-        let (changes, mut changed) = async_mpsc::unbounded();
-        let writer = WriterThread::spawn(opened.writer, changes);
+    fn open(directory: &Path, cx: &mut App) -> Result<Entity<Self>, Error> {
+        let (changes, changed) = async_mpsc::unbounded();
+        let store = Store::open(directory, Some(changes))?;
+        Ok(cx.new(|cx| Self::new(store, changed, cx)))
+    }
+
+    fn new(
+        store: Store,
+        mut changed: async_mpsc::UnboundedReceiver<Changed>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
-            reader: opened.reader,
-            device_reader: opened.device_reader,
-            device_id: opened.device_id,
-            directory: opened.directory,
-            writer,
+            store,
             _changes: cx.spawn(async move |this, cx| {
                 while let Some(event) = changed.next().await {
                     if this.update(cx, |_, cx| cx.emit(event)).is_err() {
@@ -94,7 +93,7 @@ impl Database {
             }),
             // Finishes the queued writes before the process exits.
             _quit: cx.on_app_quit(|this, _| {
-                this.writer.close();
+                this.store.close();
                 async {}
             }),
         }
@@ -102,22 +101,22 @@ impl Database {
 
     /// For queries. Read-only: changes go through `write`.
     pub fn connection(&self) -> &Connection {
-        &self.reader
+        self.store.connection()
     }
 
     /// For queries of this device's tables, like `device_settings`.
     pub fn device_connection(&self) -> &Connection {
-        &self.device_reader
+        self.store.device_connection()
     }
 
     /// Where `open_example` opens the example's databases: a folder of their
     /// own inside this one's.
     pub fn example_directory(&self) -> PathBuf {
-        self.directory.join(EXAMPLE_DIRECTORY)
+        self.store.directory().join(EXAMPLE_DIRECTORY)
     }
 
     pub fn device_id(&self) -> Uuid {
-        self.device_id
+        self.store.device_id()
     }
 
     /// Queues `command` on the writer thread, after any queued before it,
@@ -129,7 +128,7 @@ impl Database {
         cx: &App,
         command: impl FnOnce(&mut Write) -> Result<R, Error> + Send + 'static,
     ) -> Task<Result<R, Error>> {
-        let outcome = self.writer.submit(move |writer| writer.execute(command));
+        let outcome = self.store.submit(move |writer| writer.execute(command));
         cx.background_spawn(async move { outcome.await.unwrap_or(Err(Error::WriterStopped)) })
     }
 
@@ -149,7 +148,7 @@ impl Database {
         cx: &App,
         step: fn(&mut Writer) -> Result<Option<Vec<Change>>, Error>,
     ) -> Task<Result<bool, Error>> {
-        let outcome = self.writer.submit(move |writer| {
+        let outcome = self.store.submit(move |writer| {
             Ok(match step(writer)? {
                 Some(changes) => (true, changes),
                 None => (false, Vec::new()),
@@ -161,16 +160,15 @@ impl Database {
     /// `write` for a command whose result nobody needs: views hear of its
     /// changes through `Changed`, and the writer logs a failure.
     pub fn queue(&self, command: impl FnOnce(&mut Write) -> Result<(), Error> + Send + 'static) {
-        drop(self.writer.submit(move |writer| writer.execute(command)));
+        drop(self.store.submit(move |writer| writer.execute(command)));
     }
 
     /// Waits for the commands queued so far to commit. Their `Changed` events
     /// are sent by then, for the test to deliver.
     #[cfg(test)]
     pub fn flush(&self) {
-        let flushed =
-            futures::executor::block_on(self.writer.submit(|writer| writer.execute(|_| Ok(()))));
-        assert!(matches!(flushed, Ok(Ok(()))), "the writer has stopped");
+        let flushed = self.store.run(|_| Ok(()));
+        assert!(flushed.is_ok(), "the writer has stopped");
     }
 }
 
@@ -253,127 +251,6 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-/// Both databases opened and migrated, before the entity exists.
-struct Opened {
-    reader: Connection,
-    device_reader: Connection,
-    writer: Writer,
-    device_id: Uuid,
-    directory: PathBuf,
-}
-
-impl Opened {
-    fn open(directory: &Path) -> Result<Self, Error> {
-        std::fs::create_dir_all(directory)
-            .map_err(|error| Error::Directory(directory.to_path_buf(), error))?;
-        let kron_path = directory.join(KRON_DB);
-        let device_path = directory.join(DEVICE_DB);
-        let mut kron = open_connection(&kron_path, OpenFlags::default())?;
-        let mut device = open_connection(&device_path, OpenFlags::default())?;
-        migrate(&mut kron, KRON_DB, KRON_MIGRATIONS)?;
-        migrate(&mut device, DEVICE_DB, DEVICE_MIGRATIONS)?;
-        let device_id = device_id(&device)?;
-        // Opened after migrating, so the files and their WALs exist, which a
-        // read-only connection can't create.
-        let read_only = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let reader = open_connection(&kron_path, read_only)?;
-        reader.set_prepared_statement_cache_capacity(write::STATEMENT_CACHE);
-        Ok(Self {
-            reader,
-            device_reader: open_connection(&device_path, read_only)?,
-            writer: Writer::new(kron, device, Some(directory.join(FILES_DIRECTORY)))?,
-            device_id,
-            directory: directory.to_path_buf(),
-        })
-    }
-}
-
-type Command = Box<dyn FnOnce(&mut Writer) + Send>;
-
-/// Runs commands one at a time, in the order queued, on a thread of its own,
-/// so a write never holds up a frame.
-struct WriterThread {
-    /// `None` once closed.
-    queue: Option<mpsc::Sender<Command>>,
-    thread: Option<JoinHandle<()>>,
-    changes: async_mpsc::UnboundedSender<Changed>,
-}
-
-impl WriterThread {
-    fn spawn(mut writer: Writer, changes: async_mpsc::UnboundedSender<Changed>) -> Self {
-        let (queue, commands) = mpsc::channel::<Command>();
-        let thread = std::thread::Builder::new()
-            .name("database writer".into())
-            .spawn(move || {
-                for command in commands {
-                    command(&mut writer);
-                }
-            });
-        let thread = match thread {
-            Ok(thread) => Some(thread),
-            Err(error) => {
-                eprintln!("couldn't start the database writer: {error}");
-                None
-            }
-        };
-        Self {
-            queue: thread.is_some().then_some(queue),
-            thread,
-            changes,
-        }
-    }
-
-    /// Runs `task` with the writer: a command, or an undo. Resolves to its
-    /// outcome, or is cancelled if the writer stopped before running it.
-    fn submit<R: Send + 'static>(
-        &self,
-        task: impl FnOnce(&mut Writer) -> Result<(R, Vec<Change>), Error> + Send + 'static,
-    ) -> oneshot::Receiver<Result<R, Error>> {
-        let (outcome, receiver) = oneshot::channel();
-        let changes = self.changes.clone();
-        let queued: Command = Box::new(move |writer| {
-            let result = task(writer).map(|(value, changed)| {
-                // Fails only once the entity is gone, with no view left to tell.
-                if !changed.is_empty()
-                    && changes
-                        .unbounded_send(Changed { changes: changed })
-                        .is_err()
-                {
-                    eprintln!("database changes after the database closed");
-                }
-                value
-            });
-            // Nobody waits when the caller dropped its task. The changes went
-            // to the views above, so only a failure needs logging.
-            if let Err(Err(error)) = outcome.send(result) {
-                eprintln!("a command nobody waited for failed: {error}");
-            }
-        });
-        if let Some(queue) = &self.queue
-            && queue.send(queued).is_err()
-        {
-            eprintln!("the database writer has stopped");
-        }
-        receiver
-    }
-
-    /// Lets the queued commands finish, then stops the thread.
-    fn close(&mut self) {
-        self.queue.take();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            eprintln!("the database writer panicked");
-        }
-    }
-}
-
-impl Drop for WriterThread {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
 /// `~/.local/share/kron` on Linux, `~/Library/Application Support/kron` on
 /// macOS, `%APPDATA%\kron` on Windows; `kron-dev` in debug builds.
 fn data_directory() -> Result<PathBuf, Error> {
@@ -404,6 +281,8 @@ impl Drop for TemporaryDirectory {
 
 fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
     let connection = Connection::open_with_flags(path, flags)?;
+    // Another process, like a command, may hold the lock for a moment.
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     if !flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
         // WAL lets the UI read while a write is in progress, and with it
         // NORMAL only risks the last commits on power loss, never corruption.
@@ -463,8 +342,11 @@ fn device_id(device: &Connection) -> Result<Uuid, Error> {
 mod tests {
     use futures::executor::block_on;
 
+    use std::sync::mpsc;
+
     use super::*;
-    use schema::{Documents, Facts, Jobs, documents};
+    use schema::{DEVICE_MIGRATIONS, Documents, Facts, Jobs, KRON_MIGRATIONS, documents};
+    use store::{Opened, WriterThread};
 
     fn add_note(write: &mut Write, id: Uuid) -> Result<(), Error> {
         let now = write.now();
@@ -636,7 +518,7 @@ mod tests {
         let directory = TemporaryDirectory::new();
         let opened = Opened::open(&directory.0)?;
         let (changes, mut changed) = async_mpsc::unbounded();
-        let writer = WriterThread::spawn(opened.writer, changes);
+        let writer = WriterThread::spawn(opened.writer, Some(changes));
         let id = Uuid::now_v7();
         block_on(writer.submit(move |writer| writer.execute(|write| add_note(write, id))))
             .unwrap_or(Err(Error::WriterStopped))?;
@@ -647,11 +529,54 @@ mod tests {
     }
 
     #[test]
+    fn two_stores_on_one_directory_wait_for_each_others_writes() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let holder = Opened::open(&directory.0)?;
+        let store = Store::open(&directory.0, None)?;
+        let (locked, is_locked) = mpsc::channel();
+        let holding = std::thread::spawn(move || -> Result<(), Error> {
+            let kron = holder.writer.kron();
+            kron.execute_batch("BEGIN IMMEDIATE")?;
+            if locked.send(()).is_err() {
+                return Err(Error::WriterStopped);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            kron.execute_batch("COMMIT")?;
+            Ok(())
+        });
+        is_locked.recv().map_err(|_| Error::WriterStopped)?;
+        let id = Uuid::now_v7();
+        store.run(move |write| add_note(write, id))?;
+        holding.join().map_err(|_| Error::WriterStopped)??;
+        assert_eq!(count(store.connection(), "documents")?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn every_connection_waits_for_a_lock() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let opened = Opened::open(&directory.0)?;
+        let store = Store::open(&directory.0, None)?;
+        let connections = [
+            opened.writer.kron(),
+            opened.writer.device(),
+            store.connection(),
+            store.device_connection(),
+        ];
+        for connection in connections {
+            let timeout: i64 =
+                connection.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+            assert_eq!(timeout, 5000);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn commands_run_in_order_and_closing_finishes_the_queue() -> Result<(), Error> {
         let directory = TemporaryDirectory::new();
         let opened = Opened::open(&directory.0)?;
         let (changes, _changed) = async_mpsc::unbounded();
-        let mut writer = WriterThread::spawn(opened.writer, changes);
+        let mut writer = WriterThread::spawn(opened.writer, Some(changes));
         let ids: Vec<Uuid> = (0..50).map(|_| Uuid::now_v7()).collect();
         // Nobody waits for these: dropping the receiver doesn't cancel them.
         for &id in &ids {
@@ -673,7 +598,7 @@ mod tests {
         let directory = TemporaryDirectory::new();
         let opened = Opened::open(&directory.0)?;
         let (changes, _changed) = async_mpsc::unbounded();
-        let mut writer = WriterThread::spawn(opened.writer, changes);
+        let mut writer = WriterThread::spawn(opened.writer, Some(changes));
         writer.close();
         let outcome = block_on(writer.submit(|writer| writer.execute(|_| Ok(()))));
         assert!(outcome.is_err());
