@@ -144,9 +144,10 @@ SQLite is the source of truth, and each view loads what it shows.
   in one transaction; `run` waits for one on the calling thread. Two stores on
   one directory, like the app and a command, wait for each other's locks
   (rusqlite waits up to 5 s) instead of failing with "database is locked".
-  That holds when they open it together too: each migration step takes the
-  write lock before reading the version, and the device row is made only
-  once.
+  That holds when they open it together too: switching a new file to WAL,
+  which SQLite fails at once rather than waiting, is retried for up to 5 s,
+  each migration step takes the write lock before reading the version, and
+  the device row is made only once.
 - **`Database`** (`database.rs`) is a thin entity over the `Store` and the
   only state shared between views. Views read through it on the main thread,
   write through its tasks, and hear of what each command changed. It finishes

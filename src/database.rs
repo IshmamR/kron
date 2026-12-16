@@ -280,8 +280,7 @@ fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
     if !flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
         // WAL lets the UI read while a write is in progress, and with it
         // NORMAL only risks the last commits on power loss, never corruption.
-        let journal_mode: String =
-            connection.pragma_update_and_check(None, "journal_mode", "wal", |row| row.get(0))?;
+        let journal_mode = switch_to_wal(&connection)?;
         if journal_mode != "wal" {
             eprintln!(
                 "{}: journal mode is {journal_mode}, not wal",
@@ -291,6 +290,25 @@ fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
         connection.pragma_update(None, "synchronous", "normal")?;
     }
     Ok(connection)
+}
+
+/// Sets WAL mode and returns the mode the database is in. Switching a new
+/// file needs a lock that SQLite fails at once rather than waiting for, so
+/// when another process opens the directory at the same moment, it tries
+/// again for up to the 5 s a busy write would wait.
+fn switch_to_wal(connection: &Connection) -> Result<String, Error> {
+    let mut attempts = 0;
+    loop {
+        match connection.pragma_update_and_check(None, "journal_mode", "wal", |row| row.get(0)) {
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == rusqlite::ErrorCode::DatabaseBusy && attempts < 500 =>
+            {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return Ok(result?),
+        }
+    }
 }
 
 /// Applies the migrations the database hasn't had, each in its own
@@ -598,6 +616,17 @@ mod tests {
             let id = Uuid::now_v7();
             store.run(move |write| add_note(write, id))?;
             device_ids.push(store.device_id());
+            let version: u32 =
+                store
+                    .connection()
+                    .pragma_query_value(None, "user_version", |row| row.get(0))?;
+            assert_eq!(version as usize, KRON_MIGRATIONS.len());
+            let device = store.device_connection();
+            let version: u32 = device.pragma_query_value(None, "user_version", |row| row.get(0))?;
+            assert_eq!(version as usize, DEVICE_MIGRATIONS.len());
+            assert_eq!(count(store.connection(), "settings")?, 1);
+            assert_eq!(count(device, "device")?, 1);
+            assert_eq!(count(device, "device_settings")?, 1);
         }
         assert_eq!(device_ids[0], device_ids[1]);
         Ok(())
