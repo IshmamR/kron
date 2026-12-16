@@ -4,7 +4,6 @@ mod write;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use futures::StreamExt;
 use futures::channel::mpsc as async_mpsc;
@@ -30,10 +29,6 @@ const EXAMPLE_DIRECTORY: &str = "example";
 const DATA_DIRECTORY: &str = "kron";
 #[cfg(debug_assertions)]
 const DATA_DIRECTORY: &str = "kron-dev";
-/// How long a connection waits for a lock another one holds, maybe in
-/// another process, before failing with "database is locked". Longer than
-/// rusqlite's own 5 s: writes wait on the writer thread, never on the UI's.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Opens the databases in the data directory, migrating them, and starts the
 /// writer thread.
@@ -282,8 +277,6 @@ impl Drop for TemporaryDirectory {
 
 fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
     let connection = Connection::open_with_flags(path, flags)?;
-    // Another process, like a command, may hold the lock for a moment.
-    connection.busy_timeout(BUSY_TIMEOUT)?;
     if !flags.contains(OpenFlags::SQLITE_OPEN_READ_ONLY) {
         // WAL lets the UI read while a write is in progress, and with it
         // NORMAL only risks the last commits on power loss, never corruption.
@@ -342,6 +335,7 @@ fn device_id(device: &Connection) -> Result<Uuid, Error> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use futures::executor::block_on;
 
@@ -529,6 +523,8 @@ mod tests {
         Ok(())
     }
 
+    // rusqlite gives every connection a 5 s busy timeout, which is what lets
+    // the second store wait out the first one's lock.
     #[test]
     fn two_stores_on_one_directory_wait_for_each_others_writes() -> Result<(), Error> {
         let directory = TemporaryDirectory::new();
@@ -550,25 +546,6 @@ mod tests {
         store.run(move |write| add_note(write, id))?;
         holding.join().map_err(|_| Error::WriterStopped)??;
         assert_eq!(count(store.connection(), "documents")?, 1);
-        Ok(())
-    }
-
-    #[test]
-    fn every_connection_waits_for_a_lock() -> Result<(), Error> {
-        let directory = TemporaryDirectory::new();
-        let opened = Opened::open(&directory.0)?;
-        let store = Store::open(&directory.0, None)?;
-        let connections = [
-            opened.writer.kron(),
-            opened.writer.device(),
-            store.connection(),
-            store.device_connection(),
-        ];
-        for connection in connections {
-            let timeout: i64 =
-                connection.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
-            assert_eq!(u128::try_from(timeout).ok(), Some(BUSY_TIMEOUT.as_millis()));
-        }
         Ok(())
     }
 
