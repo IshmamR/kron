@@ -26,3 +26,6 @@ Thumbs.db
 docs/
 # Real people's CVs for local testing; never committed
 /dummy/
+
+# Git worktrees (the factory, claude --worktree, subagents)
+/worktrees/

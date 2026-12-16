@@ -300,6 +300,14 @@ impl JobForm {
         });
     }
 
+    /// Puts the cursor in the company, a one-line field, where Enter isn't
+    /// a line break.
+    #[cfg(test)]
+    pub fn focus_company(&self, window: &mut Window, cx: &mut App) {
+        self.company
+            .update(cx, |company, cx| company.focus(window, cx));
+    }
+
     pub(super) fn add(&mut self, cx: &mut Context<Self>) {
         let value = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let title = value(&self.title);
