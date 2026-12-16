@@ -334,7 +334,7 @@ fn device_id(device: &Connection) -> Result<Uuid, Error> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::sync::{Arc, Barrier, mpsc};
     use std::time::Duration;
 
     use futures::executor::block_on;
@@ -524,9 +524,9 @@ mod tests {
     }
 
     // rusqlite gives every connection a 5 s busy timeout, which is what lets
-    // the second store wait out the first one's lock.
+    // a store wait out another connection's lock.
     #[test]
-    fn two_stores_on_one_directory_wait_for_each_others_writes() -> Result<(), Error> {
+    fn a_store_waits_out_another_connections_write_lock() -> Result<(), Error> {
         let directory = TemporaryDirectory::new();
         let holder = Opened::open(&directory.0)?;
         let store = Store::open(&directory.0, None)?;
@@ -546,6 +546,33 @@ mod tests {
         store.run(move |write| add_note(write, id))?;
         holding.join().map_err(|_| Error::WriterStopped)??;
         assert_eq!(count(store.connection(), "documents")?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn two_stores_on_one_directory_both_write_and_see_each_others_rows() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let store_a = Store::open(&directory.0, None)?;
+        let store_b = Store::open(&directory.0, None)?;
+        let start = Arc::new(Barrier::new(2));
+        let writing = [store_a, store_b].map(|store| {
+            let start = start.clone();
+            std::thread::spawn(move || -> Result<Store, Error> {
+                start.wait();
+                for _ in 0..50 {
+                    let id = Uuid::now_v7();
+                    store.run(move |write| add_note(write, id))?;
+                }
+                Ok(store)
+            })
+        });
+        let mut stores = Vec::new();
+        for handle in writing {
+            stores.push(handle.join().map_err(|_| Error::WriterStopped)??);
+        }
+        for store in &stores {
+            assert_eq!(count(store.connection(), "documents")?, 100);
+        }
         Ok(())
     }
 

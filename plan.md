@@ -490,8 +490,8 @@ command.
 - [ ] **Arguments** in `main.rs`: any argument runs the CLI (`src/cli.rs`) and
   exits before `gpui_kit::application()`. Use clap derive. Exit codes: 0 for
   ok, 1 for a user error such as an unknown job, 2 for Kron's own errors.
-- [ ] **Two processes writing.** Set a `busy_timeout` on every connection, so a
-  CLI write and an app write wait for each other rather than failing.
+- [x] **Two processes writing.** A CLI write and an app write already wait for
+  each other: rusqlite sets a 5-second `busy_timeout` on every connection.
 - [ ] **The open app sees CLI writes.** `Changed` only reaches views in the same
   process. The app checks `PRAGMA data_version` on focus and on a slow timer,
   and on a change emits a `Changed` that touches every table, so every view

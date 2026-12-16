@@ -171,7 +171,7 @@ impl WriterThread {
         let changes = self.changes.clone();
         let queued: Command = Box::new(move |writer| {
             let result = task(writer).map(|(value, changed)| {
-                // Fails only once the entity is gone, with no view left to tell.
+                // Fails only once the listener is gone, with nobody left to tell.
                 if !changed.is_empty()
                     && let Some(changes) = &changes
                     && changes
@@ -182,8 +182,9 @@ impl WriterThread {
                 }
                 value
             });
-            // Nobody waits when the caller dropped its task. The changes went
-            // to the views above, so only a failure needs logging.
+            // Nobody waits when the caller dropped its task. Its changes went
+            // out above, to the listener if there is one, so only a failure
+            // needs logging.
             if let Err(Err(error)) = outcome.send(result) {
                 eprintln!("a command nobody waited for failed: {error}");
             }
