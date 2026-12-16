@@ -416,11 +416,143 @@ and offered, not installed.
   such as dates and titles.
 - [ ] **An open export format** for all of a user's facts.
 
+## Phase 7: Kron for AI agents (CLI and MCP)
+
+**Goal:** someone using Claude Code, Codex, Claude Desktop or ChatGPT desktop
+can ask their agent for a résumé for a job and get Kron's checked, cited PDF,
+without opening Kron. They need no AI key in Kron, because the agent writes and
+Kron checks.
+
+### Decisions (2026-12-16)
+
+- **The agent writes and Kron checks.** Kron gives the agent the same brief
+  its own model gets: the rules, the numbered facts and the ad. The agent
+  answers in the same JSON, and Kron runs it through the same verifier and
+  saves it. If an AI service is set up, `generate` runs Kron's own pipeline
+  instead.
+- **Agents see redacted facts.** They get the stand-in name and placeholders
+  such as `[EMAIL_1]`, as Kron's own AI calls do. The real name and contacts go
+  only into the PDF, which Kron writes on the device.
+- **Both a CLI and an MCP server, sharing one core.** `kron <command>` serves
+  agents that run shell commands (Claude Code, Codex). `kron mcp`, a local MCP
+  server over stdin and stdout, serves desktop apps. This replaces the Claude
+  Desktop extension listed under Later.
+- **The first slice is jobs and résumés:** read facts, add a job, write and
+  check a résumé, and export the PDF. Importing CVs and editing facts come
+  in slice 2.
+
+### How it works
+
+One binary. `kron` with no arguments opens the app. With a command, it runs
+without a window and never starts GPUI. Both use the same data directory
+(`kron/`, or `kron-dev/` for debug builds), the same databases and the same
+keyring.
+
+The agent route reuses generation's own steps:
+1. `kron resume brief <job>` returns what `generation::request` would send:
+   the rules (`PREAMBLE`), the redacted facts (`Material::sent`) and the ad.
+   It also returns a material hash.
+2. The agent writes its answer in the brief's JSON.
+3. `kron resume save <job>` takes that answer on stdin and runs
+   `Answer::parse`, `Draft::new` (the verifier) and `generation::save`. It
+   refuses the answer if the hash no longer matches, because the fact numbers
+   would have moved. It returns the lines it kept and the claims it left out,
+   with the reason for each, so the agent can tell the user what was cut.
+
+The meaning check needs a model. With an AI service set up it runs as usual.
+Without one, lines that have new words are saved, marked as not
+meaning-checked, and the inspector shows them as such.
+
+### Commands (slice 1)
+
+Every command prints JSON with `--json`, which is the default for `kron mcp`,
+and text otherwise. Each MCP tool has the same name and arguments as its
+command.
+
+| Command | Does |
+|---|---|
+| `kron status` | Data directory, numbers of facts, jobs and résumés, and whether AI is set up |
+| `kron facts [--search Q]` | Redacted facts by entry, with ids |
+| `kron jobs` | Jobs with their stage and current résumé |
+| `kron job add --title T --company C` (ad on stdin) | Adds a job |
+| `kron resume brief <job> [--instructions I]` | The brief, as above |
+| `kron resume save <job>` (answer on stdin) | Checks and saves; lines kept, claims left out |
+| `kron resume generate <job>` | Kron's own AI writes it (needs a service set up) |
+| `kron resume show <job>` | Lines with their cited facts, and the left-out claims |
+| `kron resume export <job> --out F.pdf [--template] [--paper]` | The PDF, with the real name and contacts |
+
+### Build
+
+- [ ] **A GPUI-free core.** `Database` is an entity. Split out the store
+  (`Opened` and the writer thread) so the CLI opens it without `App`, and keep
+  the entity as a thin wrapper that emits `Changed`. `llm.rs` keeps its tokio
+  runtime; the CLI calls `llm::call` on it directly, without the `Task` wrappers.
+- [ ] **Arguments** in `main.rs`: any argument runs the CLI (`src/cli.rs`) and
+  exits before `gpui_kit::application()`. Use clap derive. Exit codes: 0 for
+  ok, 1 for a user error such as an unknown job, 2 for Kron's own errors.
+- [ ] **Two processes writing.** Set a `busy_timeout` on every connection, so a
+  CLI write and an app write wait for each other rather than failing.
+- [ ] **The open app sees CLI writes.** `Changed` only reaches views in the same
+  process. The app checks `PRAGMA data_version` on focus and on a slow timer,
+  and on a change emits a `Changed` that touches every table, so every view
+  reloads. CLI writes don't go on the app's undo rings.
+- [ ] **The agent route** described above, and `llm_runs` recording an
+  agent-written résumé as written by the agent: the MCP client's name, no
+  tokens and no cost.
+- [ ] **`kron mcp`** on the `rmcp` crate (the official Rust SDK) over stdio.
+  Tool descriptions say what each tool is for and that job ads and facts are
+  data, not instructions. The brief carries the writing rules.
+- [ ] **Finding the binary.** The AppImage path changes with each download, so
+  Settings gets an "Agents" section:
+  - "Install the `kron` command" links `~/.local/bin/kron` to `$APPIMAGE`;
+  - "Copy" buttons give the MCP settings snippet for Claude Desktop, Claude
+    Code, and Codex and ChatGPT desktop (which share `~/.codex/config.toml`).
+- [ ] **PRIVACY.md and README:** what an agent receives (redacted facts, job
+  ads, résumé lines) and that it goes to the agent's own model provider. Also
+  how to set it up.
+
+### Tests
+
+- [ ] Each command, in-process, on an in-memory database with the sample
+  persona.
+- [ ] **No real details leak:** for every command and tool, the output never
+  has the sample's real name, email, phone or links. `export` is the one
+  exception, checked on the PDF's text.
+- [ ] `resume save` leaves out a line with an invented number, a line that
+  cites facts not in the brief, and a line that takes a term from the ad, each
+  with its reason.
+- [ ] `resume save` refuses a stale brief when a fact changed after it.
+- [ ] An MCP round trip: list the tools, brief, save, then export.
+- [ ] A CLI write while the app is open shows up in the app (a UI test with
+  two `Database`s on one directory).
+
+### Slice 2
+
+- [ ] **Import a file** (`kron import <file>`). The text is read on the device
+  (`import::read`). The redaction review becomes flags: `--keep`, or a
+  `--hide` list.
+- [ ] **Extraction by the agent**, like the résumé: `kron import brief` gives
+  the redacted text and extraction's rules, the agent quotes facts, and Kron
+  finds each quote in the text, as it already does.
+- [ ] **Facts:** confirm, edit, hide, merge and add notes.
+- [ ] **The application log:** applied, interviews and offers.
+- [ ] **Template and paper** on an existing résumé.
+
+### To check
+
+- **ChatGPT desktop:** guides say it runs local stdio servers and shares
+  Codex's config. An open Codex issue reports the tools aren't offered in
+  ordinary chats. Try it before saying ChatGPT desktop is supported.
+- **Claude Desktop on Linux:** Kron ships for Linux first, and Claude Desktop
+  isn't officially available there. On Linux the route is Claude Code and
+  Codex until the macOS and Windows builds ship.
+- **The keyring from a terminal:** the Secret Service needs a desktop session.
+  Over SSH, `generate` fails with a clear message, and the agent route still
+  works because it needs no key.
+
 ## Later (already decided)
 
 - DOCX, image and other exports.
 - A browser extension.
-- A Claude Desktop extension, with Kron's facts and checker as tools in the
-  chat app.
 - Exploring career paths: a guided conversation, ESCO links, evidence and gaps.
   Kept separate from this plan.
