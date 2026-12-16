@@ -14,6 +14,7 @@ use uuid::Uuid;
 use schema::{Key, Table};
 
 pub use store::Store;
+use write::Replayed;
 pub use write::{Write, Writer};
 
 /// DB names
@@ -131,12 +132,13 @@ impl Database {
     }
 
     /// Undoes the last command that changed anything, after those queued.
-    /// Resolves to whether there was one.
+    /// Resolves to whether it undid one: not if another process wrote first,
+    /// which clears the history.
     pub fn undo(&self, cx: &App) -> Task<Result<bool, Error>> {
         self.history(cx, Writer::undo)
     }
 
-    /// Does again what the last undo undid. Resolves to whether there was one.
+    /// Does again what the last undo undid. Resolves as `undo` does.
     pub fn redo(&self, cx: &App) -> Task<Result<bool, Error>> {
         self.history(cx, Writer::redo)
     }
@@ -144,14 +146,9 @@ impl Database {
     fn history(
         &self,
         cx: &App,
-        step: fn(&mut Writer) -> Result<Option<Vec<Change>>, Error>,
+        step: fn(&mut Writer) -> Result<Replayed, Error>,
     ) -> Task<Result<bool, Error>> {
-        let outcome = self.store.submit(move |writer| {
-            Ok(match step(writer)? {
-                Some(changes) => (true, changes),
-                None => (false, Vec::new()),
-            })
-        });
+        let outcome = self.store.submit(step);
         cx.background_spawn(async move { outcome.await.unwrap_or(Err(Error::WriterStopped)) })
     }
 
@@ -159,6 +156,16 @@ impl Database {
     /// changes through `Changed`, and the writer logs a failure.
     pub fn queue(&self, command: impl FnOnce(&mut Write) -> Result<(), Error> + Send + 'static) {
         drop(self.store.submit(move |writer| writer.execute(command)));
+    }
+
+    /// Asks the writer whether another process, like a `kron` command,
+    /// wrote since the last check. If so, views hear of it through `Changed`
+    /// and undo starts over.
+    pub fn check_for_other_writes(&self) {
+        drop(
+            self.store
+                .submit(|writer| Ok(((), writer.check_for_other_writes()?))),
+        );
     }
 
     /// Waits for the commands queued so far to commit. Their `Changed` events
@@ -185,9 +192,9 @@ impl Changed {
     pub fn touches_row<T: Table>(&self, _table: T, key: impl Key<T::Key>) -> bool {
         // Fails only for a value no key column holds, so no row of it changed.
         write::row_key(&key.values()).is_ok_and(|key| {
-            self.changes
-                .iter()
-                .any(|change| change.table == T::NAME && *change.key == *key)
+            self.changes.iter().any(|change| {
+                change.table == T::NAME && (change.key.is_empty() || *change.key == *key)
+            })
         })
     }
 }
@@ -195,7 +202,8 @@ impl Changed {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub table: &'static str,
-    /// The row's primary key values joined, as in `outbox.row_key`.
+    /// The row's primary key values joined, as in `outbox.row_key`; empty
+    /// for every row of the table.
     pub key: Box<[u8]>,
     /// `None`: the row was added, or removed from device.sqlite.
     pub field: Option<&'static str>,
@@ -265,6 +273,10 @@ pub struct TemporaryDirectory(PathBuf);
 impl TemporaryDirectory {
     pub fn new() -> Self {
         Self(std::env::temp_dir().join(format!("kron-test-{}", Uuid::now_v7())))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
     }
 }
 
@@ -356,18 +368,37 @@ fn device_id(device: &Connection) -> Result<Uuid, Error> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::{Arc, Barrier, mpsc};
     use std::time::Duration;
 
     use futures::executor::block_on;
+    use gpui_kit::TestAppContext;
 
     use super::*;
-    use schema::{DEVICE_MIGRATIONS, Documents, Facts, Jobs, KRON_MIGRATIONS, documents};
+    use schema::{
+        DEVICE_MIGRATIONS, DeviceSettings, Documents, Facts, Jobs, KRON_MIGRATIONS,
+        device_settings, documents, jobs,
+    };
     use store::{Opened, WriterThread};
 
     fn add_note(write: &mut Write, id: Uuid) -> Result<(), Error> {
         let now = write.now();
         write.insert(Documents, id, &[documents::ADDED_AT.value(&now)])
+    }
+
+    fn add_job(write: &mut Write, id: Uuid) -> Result<(), Error> {
+        write.insert(
+            Jobs,
+            id,
+            &[
+                jobs::TITLE.value(&"Staff engineer"),
+                jobs::COMPANY.value(&"Acme"),
+                jobs::CREATED_AT.value(&0),
+                jobs::BOARD_SORT_KEY.value(&"a"),
+            ],
+        )
     }
 
     fn count(connection: &Connection, table: &str) -> rusqlite::Result<i64> {
@@ -556,6 +587,99 @@ mod tests {
         assert_eq!(count(&opened.reader, "documents")?, 1);
         let event = block_on(changed.next());
         assert!(event.is_some_and(|event| event.touches_row(Documents, id)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_from_another_database_on_the_directory_is_heard() {
+        let mut app = TestAppContext::single();
+        let app = &mut app;
+        let directory = TemporaryDirectory::new();
+        let (app_database, other) =
+            app.update(|cx| (open_in(&directory, cx), open_in(&directory, cx)));
+        let (Ok(app_database), Ok(other)) = (app_database, other) else {
+            panic!("couldn't open the databases");
+        };
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = app.update(|cx| {
+            let heard = heard.clone();
+            cx.subscribe(&app_database, move |_, changed: &Changed, _| {
+                heard.borrow_mut().push(changed.clone())
+            })
+        });
+        let check = |app: &mut TestAppContext| {
+            app_database.read_with(app, |database, _| {
+                database.check_for_other_writes();
+                database.flush();
+            });
+            app.run_until_parked();
+        };
+
+        let own = Uuid::now_v7();
+        app_database.read_with(app, |database, _| {
+            database.queue(move |write| add_note(write, own))
+        });
+        check(app);
+        assert_eq!(
+            heard.borrow().len(),
+            1,
+            "the app's own write, and nothing from the check"
+        );
+        assert!(!heard.borrow()[0].touches(Jobs));
+
+        let job = Uuid::now_v7();
+        other.read_with(app, |database, _| {
+            database.queue(move |write| add_job(write, job));
+            database.flush();
+        });
+        check(app);
+        assert_eq!(heard.borrow().len(), 2);
+        assert!(heard.borrow()[1].touches(Jobs));
+        assert!(heard.borrow()[1].touches_row(Jobs, job));
+        assert!(heard.borrow()[1].touches(DeviceSettings));
+
+        // device.sqlite has a data_version of its own.
+        other.read_with(app, |database, _| {
+            database.queue(|write| write.set(device_settings::SIDEBAR_COLLAPSED, 1, &true));
+            database.flush();
+        });
+        check(app);
+        assert_eq!(heard.borrow().len(), 3, "a write to device.sqlite only");
+        assert!(heard.borrow()[2].touches(DeviceSettings));
+    }
+
+    #[test]
+    fn undo_and_redo_leave_a_row_another_store_changed_since() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let app = Store::open(&directory.0, None)?;
+        let other = Store::open(&directory.0, None)?;
+        let job = Uuid::now_v7();
+        let set_title = |store: &Store, title: &'static str| {
+            store.run(move |write| write.set(jobs::TITLE, job, &title))
+        };
+        let replay = |step: fn(&mut Writer) -> Result<Replayed, Error>| {
+            block_on(app.submit(step)).unwrap_or(Err(Error::WriterStopped))
+        };
+        let title = || -> Result<String, Error> {
+            Ok(app.connection().query_row(
+                "SELECT title FROM jobs WHERE id = ?1",
+                [job],
+                |row| row.get(0),
+            )?)
+        };
+        app.run(move |write| add_job(write, job))?;
+
+        set_title(&app, "Mine")?;
+        set_title(&other, "Theirs")?;
+        // No check ran in between: the undo itself notices.
+        assert!(!replay(Writer::undo)?);
+        assert_eq!(title()?, "Theirs");
+
+        set_title(&app, "Mine again")?;
+        assert!(replay(Writer::undo)?);
+        set_title(&other, "Theirs again")?;
+        assert!(!replay(Writer::redo)?);
+        assert_eq!(title()?, "Theirs again");
         Ok(())
     }
 

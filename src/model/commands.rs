@@ -543,9 +543,9 @@ mod tests {
             .collect()
         };
         assert_eq!(live(&writer)?, [1, 1, 2, 2, 1]);
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         assert_eq!(live(&writer)?, [0, 0, 0, 0, 0]);
-        assert!(writer.redo()?.is_some());
+        assert!(writer.redo()?.0);
         assert_eq!(live(&writer)?, [1, 1, 2, 2, 1]);
         Ok(())
     }
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(uses(writer.kron(), keep)?, both);
         assert!(uses(writer.kron(), merged)?.is_empty());
 
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         assert_eq!(review_of_kept(&writer)?, reviewed_before);
         assert_eq!(sources(writer.kron(), keep)?, 1);
         assert_eq!(uses(writer.kron(), keep)?, kept_uses);
@@ -857,11 +857,11 @@ mod tests {
 
         run(&mut writer, |write| delete_event(write, event.id))?;
         assert_eq!(events(&writer)?.len(), before - 1);
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         assert_eq!(events(&writer)?.len(), before);
 
         // Undone in one statement too, as the CHECKs need.
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         let undone = events(&writer)?
             .into_iter()
             .find(|each| each.id == event.id)

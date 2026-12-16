@@ -18,6 +18,9 @@ use history::{History, Shape, Step};
 /// queries the views run.
 pub(super) const STATEMENT_CACHE: usize = 256;
 
+/// Whether an undo or redo ran, and the rows it changed.
+pub type Replayed = (bool, Vec<Change>);
+
 /// Owns the write connections. Lives on the writer thread, or directly in a
 /// test, and runs one command at a time.
 pub struct Writer {
@@ -29,6 +32,8 @@ pub struct Writer {
     /// What the last commands replaced, newest last, and the undos undone.
     undos: History,
     redos: History,
+    /// `data_versions` when last checked, to tell another process's commits.
+    data_versions: [i64; 2],
 }
 
 impl Writer {
@@ -41,6 +46,7 @@ impl Writer {
         kron.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         device.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         let clock = Clock::recover(&kron, &device)?;
+        let data_versions = data_versions(&kron, &device)?;
         Ok(Self {
             kron,
             device,
@@ -48,6 +54,7 @@ impl Writer {
             files,
             undos: History::new(),
             redos: History::new(),
+            data_versions,
         })
     }
 
@@ -93,28 +100,71 @@ impl Writer {
     }
 
     /// Undoes the last command that changed anything, as a command of its
-    /// own, so it syncs like any edit. `None`: nothing to undo.
-    pub fn undo(&mut self) -> Result<Option<Vec<Change>>, Error> {
-        let Some(undo) = self.undos.pop() else {
-            return Ok(None);
-        };
-        let ran = self.run(|write| write.apply(&undo))?;
-        if let Some(redo) = ran.undo {
-            self.redos.push(redo);
-        }
-        Ok(Some(ran.changes))
+    /// own, so it syncs like any edit. Returns whether it undid one, with
+    /// the rows changed: every table if another process wrote first.
+    pub fn undo(&mut self) -> Result<Replayed, Error> {
+        self.replay(Ring::Undos)
     }
 
-    /// Does again what the last undo undid. `None`: nothing to redo.
-    pub fn redo(&mut self) -> Result<Option<Vec<Change>>, Error> {
-        let Some(redo) = self.redos.pop() else {
-            return Ok(None);
-        };
-        let ran = self.run(|write| write.apply(&redo))?;
-        if let Some(undo) = ran.undo {
-            self.undos.push(undo);
+    /// Does again what the last undo undid, as `undo` does.
+    pub fn redo(&mut self) -> Result<Replayed, Error> {
+        self.replay(Ring::Redos)
+    }
+
+    /// Whether another connection, like a `kron` command's, committed to
+    /// either database since the last check: then every table changed, as
+    /// far as views know.
+    pub fn check_for_other_writes(&mut self) -> Result<Vec<Change>, Error> {
+        let versions = data_versions(&self.kron, &self.device)?;
+        if versions == self.data_versions {
+            return Ok(Vec::new());
         }
-        Ok(Some(ran.changes))
+        Ok(self.heard_other_writes(versions))
+    }
+
+    /// Applies the newest steps of `ring`, putting their reverse on the
+    /// other. Another process's write since the last check stops it: it
+    /// could be to the same rows, and SQLite doesn't say which.
+    fn replay(&mut self, ring: Ring) -> Result<Replayed, Error> {
+        let popped = match ring {
+            Ring::Undos => self.undos.pop(),
+            Ring::Redos => self.redos.pop(),
+        };
+        let Some(steps) = popped else {
+            return Ok((false, Vec::new()));
+        };
+        let checked = self.data_versions;
+        // Read inside the command's transaction, which holds the write lock,
+        // so no other process can commit between the check and the replay.
+        let ran = self.run(|write| {
+            let versions = data_versions(&write.transaction, write.device)?;
+            if versions != checked {
+                return Ok(Some(versions));
+            }
+            write.apply(&steps)?;
+            Ok(None)
+        })?;
+        if let Some(versions) = ran.value {
+            return Ok((false, self.heard_other_writes(versions)));
+        }
+        if let Some(reverse) = ran.undo {
+            match ring {
+                Ring::Undos => self.redos.push(reverse),
+                Ring::Redos => self.undos.push(reverse),
+            }
+        }
+        Ok((true, ran.changes))
+    }
+
+    /// The history is cleared, as SQLite doesn't say which rows another
+    /// process changed, and an undo could write back over them.
+    fn heard_other_writes(&mut self, versions: [i64; 2]) -> Vec<Change> {
+        self.data_versions = versions;
+        self.undos.clear();
+        self.redos.clear();
+        whole_tables(super::schema::TABLES)
+            .chain(whole_tables(super::schema::DEVICE_TABLES))
+            .collect()
     }
 
     /// `execute`, without touching the history.
@@ -403,14 +453,7 @@ impl Write<'_> {
     }
 
     fn touch_every_table(&mut self) {
-        // An empty key matches no row: views that show any of a table hear
-        // of it through `Changed::touches`.
-        self.changes
-            .extend(super::schema::TABLES.iter().map(|&table| Change {
-                table,
-                key: Box::default(),
-                field: None,
-            }));
+        self.changes.extend(whole_tables(super::schema::TABLES));
     }
 
     /// Prepares a read inside the command's transaction, so it sees what the
@@ -599,6 +642,30 @@ impl Clock {
         self.last = (now << 16).max(self.last + 1);
         self.last
     }
+}
+
+/// Which history `Writer::replay` takes from.
+enum Ring {
+    Undos,
+    Redos,
+}
+
+/// A change to every row of each of `tables`: an empty key, which no row has.
+fn whole_tables(tables: &'static [&'static str]) -> impl Iterator<Item = Change> {
+    tables.iter().map(|&table| Change {
+        table,
+        key: Box::default(),
+        field: None,
+    })
+}
+
+/// Each database's `PRAGMA data_version`, which moves when another
+/// connection commits to it, and never for this one's own commits.
+fn data_versions(kron: &Connection, device: &Connection) -> Result<[i64; 2], Error> {
+    let version = |connection: &Connection| {
+        connection.pragma_query_value(None, "data_version", |row| row.get(0))
+    };
+    Ok([version(kron)?, version(device)?])
 }
 
 /// The key's values joined, as `outbox.row_key` holds them: blobs (IDs,

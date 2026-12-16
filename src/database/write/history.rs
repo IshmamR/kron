@@ -186,15 +186,12 @@ mod tests {
         let id = add_fact(&mut writer, "Led the Rust rewrite")?;
         writer.execute(|write| write.set(facts::TEXT, id, &"Led the Go rewrite"))?;
 
-        let changes = writer.undo()?;
-        assert!(
-            changes.is_some_and(|changes| !changes.is_empty()),
-            "views hear of it"
-        );
+        let (undone, changes) = writer.undo()?;
+        assert!(undone && !changes.is_empty(), "views hear of it");
         assert_eq!(text(&writer, id)?.as_deref(), Some("Led the Rust rewrite"));
-        assert!(writer.redo()?.is_some());
+        assert!(writer.redo()?.0);
         assert_eq!(text(&writer, id)?.as_deref(), Some("Led the Go rewrite"));
-        assert!(writer.redo()?.is_none(), "one undo, one redo");
+        assert!(!writer.redo()?.0, "one undo, one redo");
         Ok(())
     }
 
@@ -202,9 +199,9 @@ mod tests {
     fn undoing_an_insert_deletes_the_row_and_redoing_brings_it_back() -> Result<(), Error> {
         let mut writer = Writer::open_in_memory()?;
         let id = add_fact(&mut writer, "Led the Rust rewrite")?;
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         assert!(fact(&writer, id)?.is_some_and(|(_, deleted_at)| deleted_at.is_some()));
-        assert!(writer.redo()?.is_some());
+        assert!(writer.redo()?.0);
         assert_eq!(
             fact(&writer, id)?,
             Some(("Led the Rust rewrite".into(), None))
@@ -217,7 +214,7 @@ mod tests {
         let mut writer = Writer::open_in_memory()?;
         let id = add_fact(&mut writer, "Led the Rust rewrite")?;
         writer.execute(|write| write.delete(Facts, id))?;
-        assert!(writer.undo()?.is_some());
+        assert!(writer.undo()?.0);
         assert_eq!(
             fact(&writer, id)?,
             Some(("Led the Rust rewrite".into(), None))
@@ -248,7 +245,7 @@ mod tests {
         writer.execute(|write| write.set(facts::TEXT, id, &"two"))?;
         writer.undo()?;
         writer.execute(|write| write.set(facts::TEXT, id, &"three"))?;
-        assert!(writer.redo()?.is_none());
+        assert!(!writer.redo()?.0);
         assert_eq!(text(&writer, id)?.as_deref(), Some("three"));
         Ok(())
     }
@@ -263,7 +260,7 @@ mod tests {
             "UPDATE facts SET text = 'from the laptop' WHERE id = ?1",
             [id],
         )?;
-        assert!(writer.undo()?.is_some_and(|changes| changes.is_empty()));
+        assert_eq!(writer.undo()?, (true, Vec::new()));
         assert_eq!(text(&writer, id)?.as_deref(), Some("from the laptop"));
         Ok(())
     }
@@ -276,9 +273,9 @@ mod tests {
             writer.execute(|write| write.set(facts::TEXT, id, &count.to_string()))?;
         }
         for _ in 0..HISTORY {
-            assert!(writer.undo()?.is_some());
+            assert!(writer.undo()?.0);
         }
-        assert!(writer.undo()?.is_none());
+        assert!(!writer.undo()?.0);
         assert_eq!(
             text(&writer, id)?.as_deref(),
             Some("5"),
@@ -294,7 +291,7 @@ mod tests {
             write.set(settings::APPEARANCE, 1, &"dark")?;
             write.set(device_settings::SIDEBAR_COLLAPSED, 1, &true)
         })?;
-        assert!(writer.undo()?.is_none());
+        assert!(!writer.undo()?.0);
         Ok(())
     }
 
@@ -333,7 +330,7 @@ mod tests {
         let mut writer = Writer::open_in_memory()?;
         add_fact(&mut writer, "one")?;
         writer.execute(|write| write.erase_everything())?;
-        assert!(writer.undo()?.is_none());
+        assert!(!writer.undo()?.0);
         Ok(())
     }
 }

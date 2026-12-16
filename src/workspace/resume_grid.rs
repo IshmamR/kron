@@ -471,7 +471,7 @@ impl ResumeGrid {
     }
 
     /// Jobs matching both the application filter and the search.
-    fn visible_jobs(&self, now: DateTime<Utc>) -> Vec<JobId> {
+    pub(super) fn visible_jobs(&self, now: DateTime<Utc>) -> Vec<JobId> {
         let mut jobs: Vec<&Application> = self
             .applications
             .iter()
