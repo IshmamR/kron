@@ -376,9 +376,9 @@ mod tests {
         })
     }
 
-    /// `database::open` and a command both open the store through
-    /// `Store::open_data_directory`, so this is the directory they share,
-    /// and development never touches the real one.
+    // The directory `Store::open_data_directory` opens, for the app and a
+    // command alike: a debug build must never touch the real one.
+    #[cfg(debug_assertions)]
     #[test]
     fn the_data_directory_is_kron_dev_in_debug_builds() -> Result<(), Error> {
         let directory = data_directory()?;
