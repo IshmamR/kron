@@ -31,8 +31,9 @@ const DATA_DIRECTORY: &str = "kron";
 #[cfg(debug_assertions)]
 const DATA_DIRECTORY: &str = "kron-dev";
 /// How long a connection waits for a lock another one holds, maybe in
-/// another process, before failing with "database is locked".
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// another process, before failing with "database is locked". Longer than
+/// rusqlite's own 5 s: writes wait on the writer thread, never on the UI's.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Opens the databases in the data directory, migrating them, and starts the
 /// writer thread.
@@ -340,9 +341,9 @@ fn device_id(device: &Connection) -> Result<Uuid, Error> {
 
 #[cfg(test)]
 mod tests {
-    use futures::executor::block_on;
-
     use std::sync::mpsc;
+
+    use futures::executor::block_on;
 
     use super::*;
     use schema::{DEVICE_MIGRATIONS, Documents, Facts, Jobs, KRON_MIGRATIONS, documents};
@@ -566,7 +567,7 @@ mod tests {
         for connection in connections {
             let timeout: i64 =
                 connection.pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
-            assert_eq!(timeout, 5000);
+            assert_eq!(u128::try_from(timeout).ok(), Some(BUSY_TIMEOUT.as_millis()));
         }
         Ok(())
     }
