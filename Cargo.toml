@@ -82,3 +82,10 @@ gpui-kit = { version = "0.7.1", features = ["test-support"] }
 # CV with no text). See vendor/hayro-cmap/KRON.md; remove once hayro fixes it.
 [patch.crates-io]
 hayro-cmap = { path = "vendor/hayro-cmap" }
+
+# CLAUDE.md's mechanical rules, checked by clippy instead of by reviewers.
+# `.expect("why")` stays allowed: whether failure is impossible is a judgement call.
+[lints.clippy]
+unwrap_used = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
