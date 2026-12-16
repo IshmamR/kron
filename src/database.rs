@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use futures::StreamExt;
 use futures::channel::mpsc as async_mpsc;
 use gpui_kit::{App, AppContext, Context, Entity, EventEmitter, Subscription, Task};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use uuid::Uuid;
 
 use schema::{Key, Table};
@@ -295,19 +295,26 @@ fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, Error> {
 
 /// Applies the migrations the database hasn't had, each in its own
 /// transaction with the version bump, so a crash leaves it at a version.
+/// Each step takes the write lock before reading the version, so when two
+/// processes open one directory together, the second sees what the first
+/// applied rather than applying it again.
 fn migrate(
     connection: &mut Connection,
     database: &'static str,
     migrations: &[&str],
 ) -> Result<(), Error> {
-    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version as usize > migrations.len() {
-        return Err(Error::NewerSchema { database, version });
-    }
-    for (next_version, migration) in (1u32..).zip(migrations).skip(version as usize) {
-        let transaction = connection.transaction()?;
+    loop {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: u32 =
+            transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version as usize > migrations.len() {
+            return Err(Error::NewerSchema { database, version });
+        }
+        let Some(migration) = migrations.get(version as usize) else {
+            break;
+        };
         transaction.execute_batch(migration)?;
-        transaction.pragma_update(None, "user_version", next_version)?;
+        transaction.pragma_update(None, "user_version", version + 1)?;
         transaction.commit()?;
     }
     // After migrating: a future migration that rebuilds a table needs them
@@ -316,20 +323,15 @@ fn migrate(
     Ok(())
 }
 
-/// This install's ID, made on first open.
+/// This install's ID, made on first open. `OR IGNORE`: another process
+/// opening the directory at the same moment may have made it first.
 fn device_id(device: &Connection) -> Result<Uuid, Error> {
-    let saved: Option<[u8; 16]> = device
-        .query_row("SELECT id FROM device", [], |row| row.get(0))
-        .optional()?;
-    if let Some(bytes) = saved {
-        return Ok(Uuid::from_bytes(bytes));
-    }
-    let id = Uuid::now_v7();
     device.execute(
-        "INSERT INTO device (singleton, id, clock) VALUES (1, ?1, 0)",
-        [id.as_bytes().as_slice()],
+        "INSERT OR IGNORE INTO device (singleton, id, clock) VALUES (1, ?1, 0)",
+        [Uuid::now_v7().as_bytes().as_slice()],
     )?;
-    Ok(id)
+    let bytes: [u8; 16] = device.query_row("SELECT id FROM device", [], |row| row.get(0))?;
+    Ok(Uuid::from_bytes(bytes))
 }
 
 #[cfg(test)]
@@ -573,6 +575,31 @@ mod tests {
         for store in &stores {
             assert_eq!(count(store.connection(), "documents")?, 100);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn two_stores_opening_a_new_directory_together_both_migrate_it() -> Result<(), Error> {
+        let directory = TemporaryDirectory::new();
+        let start = Arc::new(Barrier::new(2));
+        let opening: Vec<_> = (0..2)
+            .map(|_| {
+                let path = directory.0.clone();
+                let start = start.clone();
+                std::thread::spawn(move || -> Result<Store, Error> {
+                    start.wait();
+                    Store::open(&path, None)
+                })
+            })
+            .collect();
+        let mut device_ids = Vec::new();
+        for handle in opening {
+            let store = handle.join().map_err(|_| Error::WriterStopped)??;
+            let id = Uuid::now_v7();
+            store.run(move |write| add_note(write, id))?;
+            device_ids.push(store.device_id());
+        }
+        assert_eq!(device_ids[0], device_ids[1]);
         Ok(())
     }
 

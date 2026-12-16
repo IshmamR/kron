@@ -139,12 +139,14 @@ SQLite is the source of truth, and each view loads what it shows.
   `device.sqlite` this install's identity, settings and AI providers. Imported
   files live in `files/`, named by their BLAKE3 hash.
 - **`Store`** (`database/store.rs`) owns the connections of one data
-  directory (WAL, foreign keys on) without GPUI: it opens
-  and migrates them, reads, and runs writes one at a time on a writer thread,
-  each as a command in one transaction; `run` waits for one on the calling
-  thread. Two stores on one directory, like the app and a command, wait for
-  each other's locks (rusqlite waits up to 5 s) instead of failing with
-  "database is locked".
+  directory (WAL, foreign keys on) without GPUI: it opens and migrates them,
+  reads, and runs writes one at a time on a writer thread, each as a command
+  in one transaction; `run` waits for one on the calling thread. Two stores on
+  one directory, like the app and a command, wait for each other's locks
+  (rusqlite waits up to 5 s) instead of failing with "database is locked".
+  That holds when they open it together too: each migration step takes the
+  write lock before reading the version, and the device row is made only
+  once.
 - **`Database`** (`database.rs`) is a thin entity over the `Store` and the
   only state shared between views. Views read through it on the main thread,
   write through its tasks, and hear of what each command changed. It finishes
