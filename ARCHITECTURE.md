@@ -138,11 +138,21 @@ SQLite is the source of truth, and each view loads what it shows.
   for debug builds): `kron.sqlite` holds the user's records, and
   `device.sqlite` this install's identity, settings and AI providers. Imported
   files live in `files/`, named by their BLAKE3 hash.
-- **`Database`** (`database.rs`) is the only state shared between views. It
-  owns the connections (WAL, foreign keys on), reads on the main thread, and
-  runs writes one at a time on a writer thread, each as a command in one
-  transaction. It's passed down through constructors, not a global, so tests
-  build their own in memory.
+- **`Store`** (`database/store.rs`) owns the connections of one data
+  directory (WAL, foreign keys on) without GPUI: it opens and migrates them,
+  reads, and runs writes one at a time on a writer thread, each as a command
+  in one transaction; `run` waits for one on the calling thread. Two stores on
+  one directory, like the app and a command, wait for each other's locks
+  (rusqlite waits up to 5 s) instead of failing with "database is locked".
+  That holds when they open it together too: switching a new file to WAL,
+  which SQLite fails at once rather than waiting, is retried for up to 5 s,
+  each migration step takes the write lock before reading the version, and
+  the device row is made only once.
+- **`Database`** (`database.rs`) is a thin entity over the `Store` and the
+  only state shared between views. Views read through it on the main thread,
+  write through its tasks, and hear of what each command changed. It finishes
+  the queued writes when the app quits. It's passed down through
+  constructors, not a global, so tests build their own in memory.
 - **The schema is generated from the migrations.** `build.rs` runs
   `src/database/migrations/` on an in-memory SQLite and writes a type per
   table and a typed constant per column, so `write.set(facts::TEXT, id,

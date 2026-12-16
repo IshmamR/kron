@@ -56,8 +56,12 @@ impl Writer {
     pub fn open_in_memory() -> Result<Self, Error> {
         let mut kron = Connection::open_in_memory()?;
         let mut device = Connection::open_in_memory()?;
-        super::migrate(&mut kron, "kron.sqlite", super::KRON_MIGRATIONS)?;
-        super::migrate(&mut device, "device.sqlite", super::DEVICE_MIGRATIONS)?;
+        super::migrate(&mut kron, "kron.sqlite", super::schema::KRON_MIGRATIONS)?;
+        super::migrate(
+            &mut device,
+            "device.sqlite",
+            super::schema::DEVICE_MIGRATIONS,
+        )?;
         super::device_id(&device)?;
         Self::new(kron, device, None)
     }
