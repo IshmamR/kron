@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use super::schema::{DEVICE_MIGRATIONS, KRON_MIGRATIONS};
 use super::{
-    Change, Changed, DEVICE_DB, Error, FILES_DIRECTORY, KRON_DB, Write, Writer, device_id, migrate,
-    open_connection, write,
+    Change, Changed, DEVICE_DB, Error, FILES_DIRECTORY, KRON_DB, Write, Writer, data_directory,
+    device_id, migrate, open_connection, write,
 };
 
 /// The databases in one data directory, with no GPUI: the app's `Database`
@@ -41,6 +41,14 @@ impl Store {
             directory: opened.directory,
             writer: WriterThread::spawn(opened.writer, changes),
         })
+    }
+
+    /// `open` in the user's data directory, the one the app opens: so a
+    /// command needs no copy of where that is.
+    pub fn open_data_directory(
+        changes: Option<async_mpsc::UnboundedSender<Changed>>,
+    ) -> Result<Self, Error> {
+        Self::open(&data_directory()?, changes)
     }
 
     /// For queries. Read-only: changes go through the writer.

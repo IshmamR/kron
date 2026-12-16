@@ -33,7 +33,9 @@ const DATA_DIRECTORY: &str = "kron-dev";
 /// Opens the databases in the data directory, migrating them, and starts the
 /// writer thread.
 pub fn open(cx: &mut App) -> Result<Entity<Database>, Error> {
-    Database::open(&data_directory()?, cx)
+    let (changes, changed) = async_mpsc::unbounded();
+    let store = Store::open_data_directory(Some(changes))?;
+    Ok(cx.new(|cx| Database::new(store, changed, cx)))
 }
 
 /// Opens databases for the example, empty, in `directory`
@@ -372,6 +374,20 @@ mod tests {
         connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
             row.get(0)
         })
+    }
+
+    /// `database::open` and a command both open the store through
+    /// `Store::open_data_directory`, so this is the directory they share,
+    /// and development never touches the real one.
+    #[test]
+    fn the_data_directory_is_kron_dev_in_debug_builds() -> Result<(), Error> {
+        let directory = data_directory()?;
+        assert_eq!(
+            directory.file_name(),
+            Some(std::ffi::OsStr::new("kron-dev"))
+        );
+        assert_eq!(directory.parent(), dirs::data_dir().as_deref());
+        Ok(())
     }
 
     #[test]
