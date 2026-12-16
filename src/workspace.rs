@@ -147,7 +147,7 @@ pub struct Workspace {
     /// Shown in place of everything else while the user has nothing yet.
     onboarding: Option<Entity<Onboarding>>,
     /// The "New job" form's, while it's open.
-    _job_form: Option<Subscription>,
+    _job_form: Option<(Entity<JobForm>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -640,7 +640,8 @@ impl Workspace {
     /// Opens the form a job is added with; the job opens once it's added.
     fn open_job_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.new(|cx| JobForm::new(self.database.clone(), window, cx));
-        self._job_form = Some(
+        self._job_form = Some((
+            form.clone(),
             cx.subscribe_in(&form, window, |this, _, event, window, cx| {
                 window.close_dialog(cx);
                 this._job_form = None;
@@ -648,15 +649,22 @@ impl Workspace {
                     this.open_job(*job, window, cx);
                 }
             }),
-        );
+        ));
         window.open_dialog(cx, {
             let form = form.clone();
             move |dialog, _, cx| {
+                let confirmed = form.clone();
                 let form = form.clone();
                 dialog
                     .title("New job")
                     .bg(cx.theme().popover)
                     .w(px(JOB_FORM_WIDTH))
+                    // Enter adds the job as the button does. Left to the
+                    // dialog, it closes and what was typed is lost.
+                    .on_ok(move |_, _, cx| {
+                        confirmed.update(cx, |form, cx| form.add(cx));
+                        false
+                    })
                     .content(move |content, _, _| content.child(form.clone()))
             }
         });
@@ -1233,6 +1241,48 @@ mod tests {
         };
         cx.run_until_parked();
         (workspace, database, cx, directory)
+    }
+
+    #[test]
+    fn enter_in_the_new_job_form_adds_the_job() {
+        let mut app = TestAppContext::single();
+        let (workspace, database, cx, _directory) = open_rooted(&mut app);
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_job_form(window, cx)
+        });
+        cx.run_until_parked();
+        let form = workspace.read_with(cx, |workspace, _| {
+            workspace._job_form.as_ref().map(|(form, _)| form.clone())
+        });
+        let Some(form) = form else {
+            panic!("the form didn't open");
+        };
+        form.update_in(cx, |form, window, cx| {
+            form.fill(
+                "Senior Go Engineer",
+                "Portside Systems",
+                "Own the dispatch APIs.",
+                window,
+                cx,
+            );
+            form.focus_company(window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        testing::settle(cx, &database);
+        let added = database.read_with(cx, |database, _| {
+            database.connection().query_row(
+                "SELECT count(*) FROM jobs WHERE company = 'Portside Systems'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        });
+        assert_eq!(added.ok(), Some(1), "Enter adds the job");
+        assert_eq!(
+            workspace.read_with(cx, |workspace, _| workspace.page),
+            Page::Job,
+            "and opens it"
+        );
     }
 
     fn notification_count(cx: &mut VisualTestContext) -> usize {
